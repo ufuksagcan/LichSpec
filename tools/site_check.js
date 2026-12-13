@@ -392,7 +392,9 @@ async function dumpShot(page, name, { full = false } = {}) {
     // further down the page, a quick button: the page goes back up to the sky and the card starts right under it
     await ph.evaluate(() => window.scrollTo(0, 500));
     await ph.tap('[data-goto="Sirius"]');
-    await ph.waitForTimeout(1500);
+    // kaydırma yumuşak: yüklü CI makinesinde 1,5 saniyeyi aşabiliyor (sayfa yukarı gitmeden ölçülüyordu); 8 saniyeye kadar bekle
+    await ph.waitForFunction(() => scrollY <= 2, null, { timeout: 8000 }).catch(() => {});
+    await ph.waitForTimeout(300);
     const after = await ph.evaluate(() => {
       const h = document.querySelector(".star-head h2");
       return { scroll: Math.round(scrollY), head: h ? [h.textContent, Math.round(h.getBoundingClientRect().top)] : null };
