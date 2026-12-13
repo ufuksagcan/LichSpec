@@ -366,7 +366,7 @@
   const seRe = (p) => { const r = re(iKatla(p), "i"); return { test: (t) => r.test(iKatla(t)) }; };
   const SE_NIYET = SE.NIYETLER.map(([ad, p]) => [ad, seRe(p)]);
   const SE_CEVAP = Object.fromEntries(Object.entries(SE.CEVAP).map(([k, p]) => [k, seRe(p)]));
-  const SE_ATLA = seRe(SE.ATLA), SE_ANLAT = seRe(SE.ANLAT);
+  const SE_ATLA = seRe(SE.ATLA), SE_ANLAT = seRe(SE.ANLAT), SE_KIYAS = seRe(SE.KIYAS);
   const SE_OZEL = new Set(["gezegen", "poltergeist", "degisken", "hiz", "isik_yolu", "yolculuk"]);
 
   /** Sorunun tek ve açık niyeti (yoksa ya da birden çoksa null). */
@@ -409,11 +409,14 @@
     const alanlar = alanKonulari(kart);
     const izinli = new Set([ad, ...(SE.KOMSU[ad] || [])]);
     const fazla = new Set();
-    for (const [, vals] of numbers(cevap)) {
+    for (const [tok, vals, bas] of numbers(cevap)) {
+      if (bas > 0 && /\p{L}/u.test(cevap[bas - 1])) continue;                  // ad parçası ("B0.5V", "M31")
       if (vals.every((v) => Math.abs(v) < 10 && v === Math.trunc(v))) continue; // ondalıksız küçük sayılar belirsiz
       const konular = new Set();
+      const m = tok.match(/[.,](\d{1,2})$/);
+      const dec = m && !/\d[.,]\d{3}$/.test(tok) ? m[1].length : 0;            // yazılan basamağa göre yuvarlama payı
       for (const v of vals) for (const [k, konu] of alanlar) {
-        if (Math.abs(v - k) <= Math.max(Math.abs(k) * 0.006, 0.006) || Math.abs(Math.abs(v) - Math.abs(k)) <= Math.abs(k) * 0.006) konular.add(konu);
+        if (Math.abs(Math.abs(v) - Math.abs(k)) <= Math.max(Math.abs(k) * 0.006, 0.5 * 10 ** -dec * 1.001)) konular.add(konu);
       }
       if (konular.size && ![...konular].some((k) => izinli.has(k))) konular.forEach((k) => fazla.add(k));
     }
@@ -439,7 +442,7 @@
     const ortada = /^50*$/.test(geri) && "02468".includes(kesik[kesik.length - 1]);
     const [tam, kes] = (ortada ? kesik : ax.toFixed(ondalik)).split(".");
     const t = tam.replace(/\B(?=(\d{3})+(?!\d))/g, d === "tr" ? "." : ",");
-    const isaret = x < 0 && /[1-9]/.test(tam + (kes || "")) ? "-" : "";
+    const isaret = x < 0 ? "-" : "";
     return isaret + t + (kes ? (d === "tr" ? "," : ".") + kes : "");
   }
   function seAl(kart, ...adlar) {
@@ -447,8 +450,30 @@
     for (const a of adlar) for (const k of [d, kart]) if (typeof k[a] === "number") return k[a];
     return null;
   }
-  /** Sayısal konularda kartın ilgili alanından tek cümle; alan yoksa "kartta yok". Diğer konularda null. */
-  function kodCevap(ad, kart, d) {
+  /** Güneş'le kıyas cümlesi (Güneş değerleri sayı olarak yazılmaz: kartta yoklar). */
+  function gunesKiyas(ad, x, tr) {
+    const ref = { sicaklik: 5772, kutle: 1.0, yaricap: 1.0, yas: 4.6 }[ad];
+    const k = {
+      sicaklik: [["Güneş'ten daha sıcak", "Güneş'ten daha soğuk", "Güneş'e yakın sıcaklıkta"], ["hotter than the Sun", "cooler than the Sun", "about as hot as the Sun"]],
+      kutle: [["Güneş'ten daha ağır", "Güneş'ten daha hafif", "Güneş'le hemen hemen aynı kütlede"], ["more massive than the Sun", "less massive than the Sun", "about as massive as the Sun"]],
+      yaricap: [["Güneş'ten daha büyük", "Güneş'ten daha küçük", "Güneş'le hemen hemen aynı büyüklükte"], ["bigger than the Sun", "smaller than the Sun", "about the size of the Sun"]],
+      yas: [["Güneş'ten daha yaşlı", "Güneş'ten daha genç", "Güneş'le yaşıt sayılır"], ["older than the Sun", "younger than the Sun", "about the same age as the Sun"]],
+    }[ad][tr ? 0 : 1];
+    return x > ref * 1.05 ? k[0] : x < ref * 0.95 ? k[1] : k[2];
+  }
+  /** Sayısal ve kalıp konularda kartın ilgili alanından cevap; soru Güneş'le kıyas istiyorsa önüne kıyas cümlesi. */
+  function kodCevap(ad, kart, d, soru = "") {
+    let c = kodCevapAlan(ad, kart, d);
+    if (c && ["sicaklik", "kutle", "yaricap", "yas"].includes(ad) && SE_KIYAS.test(soru) && !c.includes("yok") && !c.includes("no ")) {
+      const x = seAl(kart, { sicaklik: "teff", kutle: "mass", yaricap: "rad", yas: "age" }[ad]);
+      if (x !== null) {
+        const k = gunesKiyas(ad, x, d === "tr");
+        c = (d === "tr" ? `${k[0].toUpperCase() + k.slice(1)}. ` : `It is ${k}. `) + c;
+      }
+    }
+    return c;
+  }
+  function kodCevapAlan(ad, kart, d) {
     const tr = d === "tr";
     const YOK = {
       uzaklik: ["Kartta güvenilir bir uzaklık ölçümü yok.", "The card has no reliable distance measurement."],
@@ -496,6 +521,44 @@
       if (v === null) return yok(ad);
       const [ytr, yen] = v < 0 ? ["bize yaklaşıyor", "approaching us"] : ["bizden uzaklaşıyor", "moving away from us"];
       return tr ? `Saniyede yaklaşık ${seSayi(Math.abs(v), d, 1)} km hızla ${ytr} (dikine hız).` : `It is ${yen} at about ${seSayi(Math.abs(v), d, 1)} km per second (radial velocity).`;
+    }
+    if (ad === "parlaklik" || ad === "gorunur") {
+      const g = seAl(kart, "v", "g", "mag");
+      if (g === null) return tr ? "Kartta parlaklık ölçümü yok." : "The card has no brightness measurement.";
+      const G = seSayi(g, d, 1);
+      if (ad === "gorunur") {
+        if (g < 6) return tr ? `Görünür parlaklığı ${G} kadir: karanlık bir gökte çıplak gözle görülebilir.` : `Its apparent magnitude is ${G}: visible to the naked eye under a dark sky.`;
+        if (g < 9) return tr ? `Görünür parlaklığı ${G} kadir: çıplak gözle görülmez ama dürbünle görülebilir.` : `Its apparent magnitude is ${G}: too faint for the naked eye, but visible in binoculars.`;
+        return tr ? `Görünür parlaklığı ${G} kadir: görmek için teleskop gerekir.` : `Its apparent magnitude is ${G}: you need a telescope to see it.`;
+      }
+      const mm = seAl(kart, "absmag");
+      const ek = mm !== null ? (tr ? ` Uzaklığı hesaba katılınca mutlak kadiri ≈ ${seSayi(mm, d, 2)}.` : ` Allowing for its distance, its absolute magnitude is ≈ ${seSayi(mm, d, 2)}.`) : "";
+      return tr ? `Görünür parlaklığı ${G} kadir (küçük sayı daha parlak demek).${ek}` : `Its apparent magnitude is ${G} (smaller numbers mean brighter).${ek}`;
+    }
+    if (ad === "kimya") {
+      const mh = seAl(kart, "mh", "feh");
+      if (mh === null) return null;
+      const y = mh < -0.3 ? ["Güneş'ten metalce fakir; eski kuşak yıldızlara benziyor", "metal-poor compared with the Sun, like older-generation stars"]
+        : mh > 0.2 ? ["Güneş'ten metalce zengin", "metal-rich compared with the Sun"] : ["Güneş'e benzer metal bolluğunda", "similar to the Sun in metal content"];
+      return tr ? `Metal bolluğu [M/H] = ${seSayi(mh, d, 2)}: ${y[0]}.` : `Its metallicity is [M/H] = ${seSayi(mh, d, 2)}: ${y[1]}.`;
+    }
+    if (ad === "tur" || ad === "evre") {
+      const dv = kart.derived && typeof kart.derived === "object" && !Array.isArray(kart.derived) ? kart.derived : {};
+      const sp = typeof kart.sp === "string" ? kart.sp : null;
+      const cls = dv.cls || (sp ? sp.slice(0, 1) : null);
+      const lc = dv.lum_class;
+      const EVRE = SE.EVRE, evreVar = typeof lc === "string" && Object.prototype.hasOwnProperty.call(EVRE, lc);
+      if (ad === "evre") {
+        if (!evreVar) return tr ? "Kartta ışınım sınıfı yok, dev mi cüce mi söyleyemiyorum." : "The card has no luminosity class, so I can't tell whether it is a giant or a dwarf.";
+        return tr ? `Işınım sınıfı ${lc}: ${EVRE[lc][0]}.` : `Luminosity class ${lc}: a ${EVRE[lc][1]}.`;
+      }
+      const c1 = cls ? String(cls).slice(0, 1) : "";
+      if (!cls || !Object.prototype.hasOwnProperty.call(SE.RENK, c1)) return null;
+      const ad_ = sp && sp.length > 1 ? sp : c1;
+      const r = SE.RENK[c1];
+      const e = tr && evreVar ? `, ${EVRE[lc][0].split(";")[0].replace(" (cüce)", "")}`
+        : evreVar ? `, a ${EVRE[lc][1].split(",")[0].split(":")[0].replace(" (dwarf)", "")}` : "";
+      return tr ? `Tayf türü ${ad_}: ${r[0]} renkli bir ${c1} tipi yıldız${e}.` : `Spectral type ${ad_}: ${"aeiou".includes(r[1][0]) ? "an" : "a"} ${r[1]} ${c1}-type star${e}.`;
     }
     return null;
   }
@@ -805,7 +868,7 @@
     const hazirCevap = ad ? null : konuDisi(soru, siteDili, gecmis.length > 0);
     if (hazirCevap) return { cevap: hazirCevap, dogrulandi: true, deneme: 0 };
     // Niyeti açık soru: cevabı kod verir ya da kartın doğrulanmış şablon anlatımındaki ilgili cümle (model çalışmaz)
-    const dogrudan = (ad ? kodCevap(ad, f, d) : null) || ilgiliCumleler(ad, anlatim, f);
+    const dogrudan = (ad ? kodCevap(ad, f, d, soru) : null) || ilgiliCumleler(ad, anlatim, f);
     if (dogrudan && !checkNumbers(dogrudan, f).length) return { cevap: dogrudan, dogrulandi: true, deneme: 0, kod: true };
     const m = await yukle();
     // yıldız kartı (gök cismi ya da Phobetor kartı değil): konusu açık soru eğitimdeki biçimiyle sorulur
