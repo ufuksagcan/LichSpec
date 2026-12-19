@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <b><a href="https://ufuksagcan927-star.github.io/LichSpec/">Live sky explorer</a></b> ·
+  <b><a href="https://ufuksagcan.github.io/LichSpec/">Live sky explorer</a></b> ·
   <a href="web/README.md">Türkçe ayrıntılar</a> ·
   <a href="LICENSE">MIT licence</a>
 </p>
@@ -60,16 +60,16 @@ The name comes from the pulsar **Lich (PSR B1257+12)**, the first star found to 
 
 | | Planet (orbit) | Model | Role |
 |---|---|---|---|
-| ◉ | **Lich**, PSR B1257+12 | **[LichSpec](https://github.com/ufuksagcan927-star/LichSpec)** (this repository) | The sky explorer: runs the models in the browser and shows their results with sources |
-| ● | **Draugr** (A, 0.19 AU, 25 days) | **[Draugr](https://github.com/ufuksagcan927-star/Draugr)** | Explains the findings in plain language |
-| ● | **Poltergeist** (B, 0.36 AU, 66 days) | **[Poltergeist](https://github.com/ufuksagcan927-star/Poltergeist)** | Predicts temperature, gravity, metallicity and elements from a star's spectrum |
-| ● | **Phobetor** (C, 0.46 AU, 98 days) | **[Phobetor](https://github.com/ufuksagcan927-star/Phobetor)** | Finds and classifies stars, galaxies, nebulae and clusters in sky images |
+| ◉ | **Lich**, PSR B1257+12 | **[LichSpec](https://github.com/ufuksagcan/LichSpec)** (this repository) | The sky explorer: runs the models in the browser and shows their results with sources |
+| ● | **Draugr** (A, 0.19 AU, 25 days) | **[Draugr](https://github.com/ufuksagcan/Draugr)** | Explains the findings in plain language |
+| ● | **Poltergeist** (B, 0.36 AU, 66 days) | **[Poltergeist](https://github.com/ufuksagcan/Poltergeist)** | Predicts temperature, gravity, metallicity and elements from a star's spectrum |
+| ● | **Phobetor** (C, 0.46 AU, 98 days) | **[Phobetor](https://github.com/ufuksagcan/Phobetor)** | Finds and classifies stars, galaxies, nebulae and clusters in sky images |
 
 Where they stand:
 
 - **Phobetor** has three trained modes, each published as its own release in the Phobetor repository:
   - **PHAST** (Hubble ACS, Andromeda's disk, ~61 million catalogue stars): 98.3% of stars brighter than 22 mag found; recall 87.9%, precision 96.5% over all 9.9 million test stars.
-  - **Wide-field v3** (DSS2 plates, 4,331 fields, 5 classes; labels merged from OpenNGC, Hunt & Reffert 2024, Sharpless, RCW, LBN, van den Bergh, Acker, Bica 2008 and 2MASS XSC): test F1 0.73 galaxies, 0.54 globular clusters, 0.41 planetary nebulae (0.73 on the original fields), 0.31 open clusters, 0.12 nebulae. Open clusters and diffuse nebulae are mostly missed: many catalogue entries are hard to see on the plates and the largest objects do not fit the model's view; a visibility-filtered v4 is planned ([data notes](https://github.com/ufuksagcan927-star/Phobetor/blob/main/data/genis_v3_README.md)). Runs on the site as "scan its field in the archive image".
+  - **Wide-field v3** (DSS2 plates, 4,331 fields, 5 classes; labels merged from OpenNGC, Hunt & Reffert 2024, Sharpless, RCW, LBN, van den Bergh, Acker, Bica 2008 and 2MASS XSC): test F1 0.73 galaxies, 0.54 globular clusters, 0.41 planetary nebulae (0.73 on the original fields), 0.31 open clusters, 0.12 nebulae. Open clusters and diffuse nebulae are mostly missed: many catalogue entries are hard to see on the plates and the largest objects do not fit the model's view; a visibility-filtered v4 is planned ([data notes](https://github.com/ufuksagcan/Phobetor/blob/main/data/genis_v3_README.md)). Runs on the site as "scan its field in the archive image".
   - **Euclid** (Euclid Q1): the star mode reaches precision 0.90, recall 0.76 on the test split and finds the stars in uploaded night photos; the multi-class mode (star / galaxy / quasar) reaches F1 0.83 / 0.93 / 0.46.
 - **Poltergeist** (Gaia XP spectra + GALAH DR4, 45,239 stars): temperature ±65 K, log g ±0.10, [Fe/H] ±0.07 on 8,834 test stars; 12 elements within ±0.2 dex for over 90% of stars, the neutron-capture elements still weak. On the site in every star card that has a Gaia XP spectrum: a small "lite" version (2 MB) runs in the browser on the spectrum from the GAVO Data Center and reproduces v1 to 45 K in Teff and 0.09 dex in [Fe/H].
 - **Draugr** narrates only measured values, with their sources, from templates; an LLM version is planned.
