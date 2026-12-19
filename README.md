@@ -14,6 +14,24 @@
   <a href="LICENSE">MIT licence</a>
 </p>
 
+## Quick install
+
+Run LichSpec on your own computer with one command (needs [Git](https://git-scm.com/downloads) and [Python 3.9+](https://www.python.org/downloads/)):
+
+**Linux / macOS**
+
+```bash
+git clone --depth 1 https://github.com/ufuksagcan/LichSpec && cd LichSpec && ./install.sh
+```
+
+**Windows (PowerShell)**
+
+```powershell
+git clone --depth 1 https://github.com/ufuksagcan/LichSpec; cd LichSpec; powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+The script makes a local Python environment (`.venv`) with the optional server's packages, starts LichSpec at http://localhost:8000 and opens it in your browser. The models and star catalogues are already in the repository, so nothing else is downloaded. Next time, run `./install.sh` (or `install.ps1`) again to start it. Add `--static` (`-Static` on Windows) to skip the packages and serve the static site only, the same as the hosted one.
+
 ---
 
 ## The sky explorer
@@ -47,6 +65,7 @@ constellations are in it.
 ### Run it
 
 ```bash
+./install.sh                                  # one command: sets up .venv, starts the server, opens the browser
 cd web && python -m http.server 8080          # static, same as the hosted site
 # or, with the optional server:
 pip install -r server/requirements.txt && python server/app.py   # http://localhost:8000
