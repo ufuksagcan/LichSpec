@@ -356,6 +356,213 @@
     return K.KANONIK[k][dil(soru, esitte) === "tr" ? 0 : 1];
   }
 
+  // ---- Soru eşleştirme ve kodla cevap (Draugr lm/soru_eslestir.py, #17) ---------------------------------
+  // Niyeti açık soruda ("uzaklığı ne kadar", "ışık hızında kaç yılda varırım") cevabı model değil kod verir:
+  // kartın ilgili alanı tek cümleyle, yoksa "kartta yok"; sayısal olmayan konuda şablon anlatımın o konudaki
+  // en az fazladan bilgi taşıyan cümlesi. Model yalnızca niyet bulunamazsa ya da bu yollar boş kalırsa çalışır.
+  const SE = K.SE;
+  // Python'un re.I'sı i, I, ı ve İ'yi eşit sayar ("IŞIK" ~ "ışık"); JavaScript'in /i'si saymaz. İkisi de i'ye indirilir.
+  const iKatla = (t) => t.replace(/[ıİ]/g, "i");
+  const seRe = (p) => { const r = re(iKatla(p), "i"); return { test: (t) => r.test(iKatla(t)) }; };
+  const SE_NIYET = SE.NIYETLER.map(([ad, p]) => [ad, seRe(p)]);
+  const SE_CEVAP = Object.fromEntries(Object.entries(SE.CEVAP).map(([k, p]) => [k, seRe(p)]));
+  const SE_ATLA = seRe(SE.ATLA), SE_ANLAT = seRe(SE.ANLAT), SE_KIYAS = seRe(SE.KIYAS);
+  const SE_OZEL = new Set(["gezegen", "poltergeist", "degisken", "hiz", "isik_yolu", "yolculuk"]);
+
+  /** Sorunun tek ve açık niyeti (yoksa ya da birden çoksa null). */
+  function niyet(soru) {
+    if (SE_ATLA.test(soru)) return null;
+    const bulunan = SE_NIYET.filter(([, r]) => r.test(soru)).map(([ad]) => ad);
+    if (!bulunan.length) return null;
+    // bu niyetler başka kalıpları da tutar ("uzaklaşıyor" uzaklığı, "ışık hızında" yolculuğu): özel olan kazanır
+    if (SE_OZEL.has(bulunan[0])) return bulunan[0];
+    return bulunan.length === 1 ? bulunan[0] : null;
+  }
+  const kalipSoru = (ad, d) => SE.KALIP[ad][d === "tr" ? 0 : 1];
+  const konuyaUygun = (ad, cevap) => ad === null || SE_CEVAP[ad].test(cevap);
+  /** Soru tek bir şey sorarken cevap kartın anlatımını mı döküyor? */
+  function dokumMu(cevap, soru) {
+    if (SE_ANLAT.test(soru)) return false;
+    if ((cevap.match(/\n/g) || []).length >= 2) return true;
+    return /^(Şu an baktığın|You are looking at)/.test(cevap) && niyet(soru) !== null;
+  }
+
+  function alanKonulari(kart) {
+    const out = [];
+    const gez = (x, ad = "") => {
+      if (Array.isArray(x)) { for (const v of x) gez(v, ad); return; }
+      if (x && typeof x === "object") { for (const [k, v] of Object.entries(x)) gez(v, k); return; }
+      if (typeof x === "number") {
+        const konu = SE.ALAN_KONU[ad] || (ad.endsWith("_fe") || ad.endsWith("_fe_e") ? "kimya" : null);
+        if (konu) {
+          out.push([x, konu]);
+          if (ad.endsWith("_pct")) out.push([x / 100, konu]);
+        }
+      }
+    };
+    gez(kart);
+    return out;
+  }
+  /** Cevapta sorulmayan kaç ayrı konunun kart değeri var? */
+  function fazladan(ad, cevap, kart) {
+    if (ad === null) return 0;
+    const alanlar = alanKonulari(kart);
+    const izinli = new Set([ad, ...(SE.KOMSU[ad] || [])]);
+    const fazla = new Set();
+    for (const [tok, vals, bas] of numbers(cevap)) {
+      if (bas > 0 && /\p{L}/u.test(cevap[bas - 1])) continue;                  // ad parçası ("B0.5V", "M31")
+      if (vals.every((v) => Math.abs(v) < 10 && v === Math.trunc(v))) continue; // ondalıksız küçük sayılar belirsiz
+      const konular = new Set();
+      const m = tok.match(/[.,](\d{1,2})$/);
+      const dec = m && !/\d[.,]\d{3}$/.test(tok) ? m[1].length : 0;            // yazılan basamağa göre yuvarlama payı
+      for (const v of vals) for (const [k, konu] of alanlar) {
+        if (Math.abs(Math.abs(v) - Math.abs(k)) <= Math.max(Math.abs(k) * 0.006, 0.5 * 10 ** -dec * 1.001)) konular.add(konu);
+      }
+      if (konular.size && ![...konular].some((k) => izinli.has(k))) konular.forEach((k) => fazla.add(k));
+    }
+    return fazla.size;
+  }
+  /** Şablon anlatımdan bu konunun cümleleri; kart verilirse sorulmayan bilgiyi en az taşıyanlar. */
+  function ilgiliCumleler(ad, anlatim, kart = null) {
+    if (!ad || !anlatim) return "";
+    let c = anlatim.split(/(?<=[.)])\s+(?=[A-ZÇĞİÖŞÜ\[])|\n/u).map((x) => x.trim()).filter((x) => x && SE_CEVAP[ad].test(x));
+    if (kart !== null && c.length) {
+      const f = c.map((x) => fazladan(ad, x, kart)), en = Math.min(...f);
+      c = c.filter((x, i) => f[i] === en);
+    }
+    return c.join(" ");
+  }
+
+  function seSayi(x, d, ondalik = null) {
+    if (ondalik === null) ondalik = Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2;
+    // Python biçimlemesi tam ortadaki değeri çifte yuvarlar (274,5 → 274); toFixed yukarı. Sayının tam ondalık
+    // açılımı (toFixed(60) kesin) tam ortayı gösteriyorsa ve son basamak çiftse kesilmiş hali alınır.
+    const ax = Math.abs(x), tamAcilim = ax.toFixed(60), nokta = tamAcilim.indexOf(".");
+    const kesik = tamAcilim.slice(0, nokta + (ondalik ? ondalik + 1 : 0)), geri = tamAcilim.slice(nokta + 1 + ondalik);
+    const ortada = /^50*$/.test(geri) && "02468".includes(kesik[kesik.length - 1]);
+    const [tam, kes] = (ortada ? kesik : ax.toFixed(ondalik)).split(".");
+    const t = tam.replace(/\B(?=(\d{3})+(?!\d))/g, d === "tr" ? "." : ",");
+    const isaret = x < 0 ? "-" : "";
+    return isaret + t + (kes ? (d === "tr" ? "," : ".") + kes : "");
+  }
+  function seAl(kart, ...adlar) {
+    const d = kart.derived && typeof kart.derived === "object" && !Array.isArray(kart.derived) ? kart.derived : {};
+    for (const a of adlar) for (const k of [d, kart]) if (typeof k[a] === "number") return k[a];
+    return null;
+  }
+  /** Güneş'le kıyas cümlesi (Güneş değerleri sayı olarak yazılmaz: kartta yoklar). */
+  function gunesKiyas(ad, x, tr) {
+    const ref = { sicaklik: 5772, kutle: 1.0, yaricap: 1.0, yas: 4.6 }[ad];
+    const k = {
+      sicaklik: [["Güneş'ten daha sıcak", "Güneş'ten daha soğuk", "Güneş'e yakın sıcaklıkta"], ["hotter than the Sun", "cooler than the Sun", "about as hot as the Sun"]],
+      kutle: [["Güneş'ten daha ağır", "Güneş'ten daha hafif", "Güneş'le hemen hemen aynı kütlede"], ["more massive than the Sun", "less massive than the Sun", "about as massive as the Sun"]],
+      yaricap: [["Güneş'ten daha büyük", "Güneş'ten daha küçük", "Güneş'le hemen hemen aynı büyüklükte"], ["bigger than the Sun", "smaller than the Sun", "about the size of the Sun"]],
+      yas: [["Güneş'ten daha yaşlı", "Güneş'ten daha genç", "Güneş'le yaşıt sayılır"], ["older than the Sun", "younger than the Sun", "about the same age as the Sun"]],
+    }[ad][tr ? 0 : 1];
+    return x > ref * 1.05 ? k[0] : x < ref * 0.95 ? k[1] : k[2];
+  }
+  /** Sayısal ve kalıp konularda kartın ilgili alanından cevap; soru Güneş'le kıyas istiyorsa önüne kıyas cümlesi. */
+  function kodCevap(ad, kart, d, soru = "") {
+    let c = kodCevapAlan(ad, kart, d);
+    if (c && ["sicaklik", "kutle", "yaricap", "yas"].includes(ad) && SE_KIYAS.test(soru) && !c.includes("yok") && !c.includes("no ")) {
+      const x = seAl(kart, { sicaklik: "teff", kutle: "mass", yaricap: "rad", yas: "age" }[ad]);
+      if (x !== null) {
+        const k = gunesKiyas(ad, x, d === "tr");
+        c = (d === "tr" ? `${k[0].toUpperCase() + k.slice(1)}. ` : `It is ${k}. `) + c;
+      }
+    }
+    return c;
+  }
+  function kodCevapAlan(ad, kart, d) {
+    const tr = d === "tr";
+    const YOK = {
+      uzaklik: ["Kartta güvenilir bir uzaklık ölçümü yok.", "The card has no reliable distance measurement."],
+      sicaklik: ["Kartta sıcaklık ölçümü yok.", "The card has no temperature measurement."],
+      kutle: ["Kartta kütle tahmini yok.", "The card has no mass estimate."],
+      yas: ["Kartta yaş tahmini yok.", "The card has no age estimate."],
+      yaricap: ["Kartta yarıçap ölçümü yok.", "The card has no radius measurement."],
+      hiz: ["Kartta dikine hız ölçümü yok.", "The card has no radial velocity measurement."],
+    };
+    const yok = (k) => YOK[k][tr ? 0 : 1];
+    if (String(kart.tip ?? "").includes("dso") || "boyut_yaydk" in kart || "kutle_milyar" in kart || "kind" in kart || "kaynak" in kart) return null;
+    if (ad === "uzaklik" || ad === "isik_yolu" || ad === "yolculuk") {
+      const ly = seAl(kart, "dist_ly"), pc = seAl(kart, "dist_pc");
+      if (ly === null) return yok("uzaklik");
+      const L = seSayi(ly, d, 0);
+      if (ad === "uzaklik") {
+        const P = pc ? (tr ? ` (${seSayi(pc, d, 1)} parsek)` : ` (${seSayi(pc, d, 1)} parsecs)`) : "";
+        return tr ? `Yaklaşık ${L} ışık yılı uzakta${P}.` : `It is about ${L} light years away${P}.`;
+      }
+      if (ad === "isik_yolu") return tr ? `Şu an gördüğün ışık bu yıldızdan yaklaşık ${L} yıl önce yola çıktı.` : `The light you see now left this star about ${L} years ago.`;
+      return tr ? `Işık hızıyla bile yaklaşık ${L} yıl sürer, çünkü yıldız ${L} ışık yılı uzakta.` : `Even at the speed of light it would take about ${L} years, since the star is ${L} light years away.`;
+    }
+    if (ad === "sicaklik") {
+      const t = seAl(kart, "teff");
+      if (t === null) return yok(ad);
+      return tr ? `Yüzey sıcaklığı yaklaşık ${seSayi(t, d, 0)} K.` : `Its surface temperature is about ${seSayi(t, d, 0)} K.`;
+    }
+    if (ad === "kutle") {
+      const v = seAl(kart, "mass");
+      if (v === null) return yok(ad);
+      return tr ? `Gaia'nın evrim modeline göre kütlesi yaklaşık ${seSayi(v, d, 2)} Güneş kütlesi.` : `Gaia's evolution model gives it a mass of about ${seSayi(v, d, 2)} solar masses.`;
+    }
+    if (ad === "yas") {
+      const v = seAl(kart, "age");
+      if (v === null) return yok(ad);
+      return tr ? `Gaia'nın evrim modeline göre yaklaşık ${seSayi(v, d, 1)} milyar yaşında.` : `Gaia's evolution model puts its age at about ${seSayi(v, d, 1)} billion years.`;
+    }
+    if (ad === "yaricap") {
+      const v = seAl(kart, "rad");
+      if (v === null) return yok(ad);
+      return tr ? `Yarıçapı Güneş'inkinin yaklaşık ${seSayi(v, d, 2)} katı.` : `Its radius is about ${seSayi(v, d, 2)} times the Sun's.`;
+    }
+    if (ad === "hiz") {
+      const v = seAl(kart, "rv");
+      if (v === null) return yok(ad);
+      const [ytr, yen] = v < 0 ? ["bize yaklaşıyor", "approaching us"] : ["bizden uzaklaşıyor", "moving away from us"];
+      return tr ? `Saniyede yaklaşık ${seSayi(Math.abs(v), d, 1)} km hızla ${ytr} (dikine hız).` : `It is ${yen} at about ${seSayi(Math.abs(v), d, 1)} km per second (radial velocity).`;
+    }
+    if (ad === "parlaklik" || ad === "gorunur") {
+      const g = seAl(kart, "v", "g", "mag");
+      if (g === null) return tr ? "Kartta parlaklık ölçümü yok." : "The card has no brightness measurement.";
+      const G = seSayi(g, d, 1);
+      if (ad === "gorunur") {
+        if (g < 6) return tr ? `Görünür parlaklığı ${G} kadir: karanlık bir gökte çıplak gözle görülebilir.` : `Its apparent magnitude is ${G}: visible to the naked eye under a dark sky.`;
+        if (g < 9) return tr ? `Görünür parlaklığı ${G} kadir: çıplak gözle görülmez ama dürbünle görülebilir.` : `Its apparent magnitude is ${G}: too faint for the naked eye, but visible in binoculars.`;
+        return tr ? `Görünür parlaklığı ${G} kadir: görmek için teleskop gerekir.` : `Its apparent magnitude is ${G}: you need a telescope to see it.`;
+      }
+      const mm = seAl(kart, "absmag");
+      const ek = mm !== null ? (tr ? ` Uzaklığı hesaba katılınca mutlak kadiri ≈ ${seSayi(mm, d, 2)}.` : ` Allowing for its distance, its absolute magnitude is ≈ ${seSayi(mm, d, 2)}.`) : "";
+      return tr ? `Görünür parlaklığı ${G} kadir (küçük sayı daha parlak demek).${ek}` : `Its apparent magnitude is ${G} (smaller numbers mean brighter).${ek}`;
+    }
+    if (ad === "kimya") {
+      const mh = seAl(kart, "mh", "feh");
+      if (mh === null) return null;
+      const y = mh < -0.3 ? ["Güneş'ten metalce fakir; eski kuşak yıldızlara benziyor", "metal-poor compared with the Sun, like older-generation stars"]
+        : mh > 0.2 ? ["Güneş'ten metalce zengin", "metal-rich compared with the Sun"] : ["Güneş'e benzer metal bolluğunda", "similar to the Sun in metal content"];
+      return tr ? `Metal bolluğu [M/H] = ${seSayi(mh, d, 2)}: ${y[0]}.` : `Its metallicity is [M/H] = ${seSayi(mh, d, 2)}: ${y[1]}.`;
+    }
+    if (ad === "tur" || ad === "evre") {
+      const dv = kart.derived && typeof kart.derived === "object" && !Array.isArray(kart.derived) ? kart.derived : {};
+      const sp = typeof kart.sp === "string" ? kart.sp : null;
+      const cls = dv.cls || (sp ? sp.slice(0, 1) : null);
+      const lc = dv.lum_class;
+      const EVRE = SE.EVRE, evreVar = typeof lc === "string" && Object.prototype.hasOwnProperty.call(EVRE, lc);
+      if (ad === "evre") {
+        if (!evreVar) return tr ? "Kartta ışınım sınıfı yok, dev mi cüce mi söyleyemiyorum." : "The card has no luminosity class, so I can't tell whether it is a giant or a dwarf.";
+        return tr ? `Işınım sınıfı ${lc}: ${EVRE[lc][0]}.` : `Luminosity class ${lc}: a ${EVRE[lc][1]}.`;
+      }
+      const c1 = cls ? String(cls).slice(0, 1) : "";
+      if (!cls || !Object.prototype.hasOwnProperty.call(SE.RENK, c1)) return null;
+      const ad_ = sp && sp.length > 1 ? sp : c1;
+      const r = SE.RENK[c1];
+      const e = tr && evreVar ? `, ${EVRE[lc][0].split(";")[0].replace(" (cüce)", "")}`
+        : evreVar ? `, a ${EVRE[lc][1].split(",")[0].split(":")[0].replace(" (dwarf)", "")}` : "";
+      return tr ? `Tayf türü ${ad_}: ${r[0]} renkli bir ${c1} tipi yıldız${e}.` : `Spectral type ${ad_}: ${"aeiou".includes(r[1][0]) ? "an" : "a"} ${r[1]} ${c1}-type star${e}.`;
+    }
+    return null;
+  }
+
   function konuDisi(soru, esitte = "tr", gecmis = false) {
     const d = dil(soru, esitte);
     // Python'un re.I'si "I"yı "ı" ile de eşler; JavaScript'te Türkçe küçük harfe çevrilmiş hali de denenir
@@ -654,14 +861,19 @@
    * siteDili: sorunun dili anlaşılmazsa ("Hello") cevabın dili. onDeneme(i): i. deneme başlarken.
    * Döner: { cevap, dogrulandi, deneme } (iptal edildiyse null).
    */
-  async function cevapla(kart, soru, gecmis = [], { iptal, siteDili = "tr", onDeneme } = {}) {
-    const hazirCevap = konuDisi(soru, siteDili, gecmis.length > 0);
-    if (hazirCevap) return { cevap: hazirCevap, dogrulandi: true, deneme: 0 };
-    const m = await yukle();
+  async function cevapla(kart, soru, gecmis = [], { iptal, siteDili = "tr", onDeneme, anlatim = null } = {}) {
     const f = JSON.parse(kart);
+    const d = dil(soru, siteDili);
+    const ad = niyet(soru);
+    const hazirCevap = ad ? null : konuDisi(soru, siteDili, gecmis.length > 0);
+    if (hazirCevap) return { cevap: hazirCevap, dogrulandi: true, deneme: 0 };
+    // Niyeti açık soru: cevabı kod verir ya da kartın doğrulanmış şablon anlatımındaki ilgili cümle (model çalışmaz)
+    const dogrudan = (ad ? kodCevap(ad, f, d, soru) : null) || ilgiliCumleler(ad, anlatim, f);
+    if (dogrudan && !checkNumbers(dogrudan, f).length) return { cevap: dogrudan, dogrulandi: true, deneme: 0, kod: true };
+    const m = await yukle();
     // yıldız kartı (gök cismi ya da Phobetor kartı değil): konusu açık soru eğitimdeki biçimiyle sorulur
     const yildiz = !("kind" in f) && !("kaynak" in f);
-    const mq = kanonikSoru(soru, siteDili, yildiz);
+    const mq = ad ? kalipSoru(ad, d) : kanonikSoru(soru, siteDili, yildiz);
     let g = gecmis.slice();
     let ids = onek(m.sp, kart, g, mq);
     while (ids.length + YENI > m.blok && g.length) { g = g.slice(1); ids = onek(m.sp, kart, g, mq); }
@@ -671,17 +883,20 @@
       const u = await uret(m, ids, i === 0 ? 0 : 0.7, iptal);
       if (iptal && iptal()) return null;
       const c = ozetDuzelt(u.metin, f);
-      if (u.bitti && c && !checkNumbers(c, f).length && !sorunlar(c, soru, f, siteDili).length && !(yildiz && konuSorunlari(c, soru).length)) return { cevap: c, dogrulandi: true, deneme: i + 1 };
+      if (u.bitti && c && !checkNumbers(c, f).length && !sorunlar(c, soru, f, siteDili).length && !(yildiz && konuSorunlari(c, soru).length)
+          && konuyaUygun(ad, c) && !dokumMu(c, soru)) return { cevap: c, dogrulandi: true, deneme: i + 1 };
     }
+    const yedek = ilgiliCumleler(ad, anlatim);
+    if (yedek && !checkNumbers(yedek, f).length) return { cevap: yedek, dogrulandi: true, deneme: DENEME, kod: true };
     return {
-      cevap: dil(soru, siteDili) === "tr" ? "Bu soruya kartla doğrulanmış bir cevap üretemedim." : "I couldn't produce an answer that the card supports.",
+      cevap: d === "tr" ? "Bu soruya kartla doğrulanmış bir cevap üretemedim." : "I couldn't produce an answer that the card supports.",
       dogrulandi: false, deneme: DENEME,
     };
   }
 
   global.LichDraugrLM = {
     yukle, indirildi, cevapla, facts, ekAlanlar, kart, derinKart, gezegenDizini, kartGirdisi, konuDisi, checkNumbers, sorunlar, ozetDuzelt, dil, Parcalayici,
-    soruKonusu, konuSorunlari, kanonikSoru,
+    soruKonusu, konuSorunlari, kanonikSoru, niyet, kalipSoru, konuyaUygun, dokumMu, fazladan, ilgiliCumleler, kodCevap,
     MODEL_URL, BOYUT_MB, get yuklendi() { return !!hazir; },
   };
 })(typeof window !== "undefined" ? window : globalThis);

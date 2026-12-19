@@ -822,9 +822,14 @@
     const M = window.LichDraugrLM;
     if (!box || !M) return;
     const id = `${o.kind === "dso" ? "dso" : "cmp"}:${o.id}`;
+    // Kart dizini (data/draugr_derin.json, ~6,6 MB) yavaş bağlantıda geç iner: bölüm hemen görünür, beklerken
+    // bunu söyler; bu cismin kartı yoksa ya da dizin inmezse bölüm yeniden gizlenir.
+    const bolum = box.closest(".section");
+    bolum.hidden = false;
+    box.innerHTML = `<p class="note">${L("Draugr'un bu cisim için kartı yükleniyor…", "Loading Draugr's card for this object…")}</p>`;
     M.derinKart(id).then((kart) => {
-      if (!kart || !box.isConnected) return;
-      box.closest(".section").hidden = false;
+      if (!box.isConnected) return;
+      if (!kart) { bolum.hidden = true; return; }
       const narr = () => (o.kind === "dso" ? D.narrateDeep(o, c) : D.narrateCompact(o, c)).map(duzMetin).join("\n");
       draugrSohbet(box, {
         kart: async () => kart,
@@ -833,7 +838,10 @@
           : ["Bu ne?", "Ne kadar uzak?", "Ne kadar büyük?", "Teleskopla görebilir miyim?"],
         nesne: L("cisim", "object"),
       });
-    }).catch((e) => console.warn("Draugr derin gök kartları:", e));
+    }).catch((e) => {
+      console.warn("Draugr derin gök kartları:", e);
+      if (box.isConnected) box.innerHTML = `<p class="note">${L("Draugr'un derin gök kartları yüklenemedi: ", "Draugr's deep-sky cards could not be loaded: ")}${esc(e.message || String(e))}</p>`;
+    });
   }
 
   function draugrSohbet(box, { kart: kartKur, sablon, ornek: ORNEK, nesne }) {
@@ -883,6 +891,7 @@
           const r = await M.cevapla(kart, q, gecmis, {
             iptal: () => !live(),
             siteDili: EN ? "en" : "tr",
+            anlatim: sablon(),   // niyeti açık soruda cevap bu doğrulanmış anlatımın ilgili cümlesi olabilir
             onDeneme: (i) => {
               if (i > 1) wait.textContent = L(`İlk cevap kartla denetimden geçmedi, yeniden yazıyor (${i}. deneme)…`, `The first answer didn't pass the check against the card; rewriting (attempt ${i})…`);
             },
@@ -891,7 +900,7 @@
           wait.remove();
           add(r.dogrulandi ? "a" : "a unverified", r.dogrulandi ? r.cevap
             : `${r.cevap} ${L("Kartın üstündeki Anlatım bölümü aynı bilgileri şablonla, yalnızca ölçülen değerlerle anlatıyor.", `The Narration section at the top of the card describes this ${nesne} with the template, from measured values only.`)}`);
-          if (r.dogrulandi && r.deneme > 0) gecmis.push([q, r.cevap]);
+          if (r.dogrulandi && (r.deneme > 0 || r.kod)) gecmis.push([q, r.cevap]);
         } catch (e) {
           console.error("Draugr:", e);
           if (live()) { wait.className = "dr-msg a unverified"; wait.textContent = L("Draugr çalıştırılamadı: ", "Draugr could not run: ") + (e.message || e); }
