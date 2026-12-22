@@ -106,8 +106,11 @@ def probe_dr4():
             print(f"- {name}: {err} ({dt:.1f}s)")
         else:
             print(f"- {name}: HTTP {r.status_code} {dt:.1f}s | {cors(r)} | DR4 {'ok' if r.ok and SID in r.text else 'no: ' + ' '.join(r.text.split())[:200]}")
-    r, dt, err = get(tap_url(DR4_TAP["GAVO"], "SELECT table_name FROM tap_schema.tables WHERE table_name LIKE '%dr4%'"), 45)
-    print(f"- GAVO DR4 tables: {err or f'HTTP {r.status_code} {dt:.1f}s | ' + ' '.join(r.text.split())[:600]}")
+    # GAVO's short version of DR4 is the one browsers may read; the star card falls back to it
+    for q in ("SELECT column_name, unit FROM tap_schema.columns WHERE table_name = 'gaia.dr4lite'",
+              f"SELECT * FROM gaia.dr4lite WHERE source_id = {SID}"):
+        r, dt, err = get(tap_url(DR4_TAP["GAVO"], q), 45)
+        print(f"- GAVO gaia.dr4lite: {err or f'HTTP {r.status_code} {dt:.1f}s | {cors(r)} | ' + ' '.join(r.text.split())[:3000]}")
     r, dt, err = get(tap_url(VIZIER_TAP, "SELECT table_name, description FROM tap_schema.tables "
                                          "WHERE description LIKE '%Gaia DR4%' OR table_name LIKE '%gaiadr4%'"), 45)
     print(f"- VizieR DR4 tables: {err or f'HTTP {r.status_code} {dt:.1f}s | {cors(r)} | ' + r.text[:1500]}")
