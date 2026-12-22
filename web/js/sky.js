@@ -105,6 +105,49 @@
     return w >= h ? deg : (2 * Math.atan(Math.tan((Math.min(170, deg) / 2) * R) * (w / h))) / R;
   }
 
+  /**
+   * Kenarlı yazı damgası. Kalın kenarlı yazıyı her karede yeniden çizmek pahalı: her yazı bir kez resme
+   * çizilir, karede o resim kopyalanır. align: "center" ya da "left"; dikeyde ortalanır.
+   */
+  const stamps = new Map();
+  let measure = null;
+  function textStamp(text, font, fill, stroke) {
+    const k = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+    const key = `${k}|${font}|${fill}|${stroke}|${text}`;
+    let t = stamps.get(key);
+    if (t) return t;
+    if (stamps.size > 3000) stamps.clear();
+    measure = measure || document.createElement("canvas").getContext("2d");
+    measure.font = font;
+    const w = measure.measureText(text).width, size = parseFloat(/(\d+(\.\d+)?)px/.exec(font)[1]), pad = 3;
+    let c = document.createElement("canvas");
+    c.width = Math.ceil((w + 2 * pad) * k);
+    c.height = Math.ceil((size * 1.6 + 2 * pad) * k);
+    const x = c.getContext("2d");
+    x.scale(k, k);
+    x.font = font;
+    x.textBaseline = "middle";
+    x.lineJoin = "round";                                                // "M" harfinde sivri uç kalmasın
+    x.lineWidth = 3;
+    x.strokeStyle = stroke;
+    x.strokeText(text, pad, c.height / k / 2);
+    x.fillStyle = fill;
+    x.fillText(text, pad, c.height / k / 2);
+    t = { w, pad, k, W: c.width / k, H: c.height / k };
+    if (window.OffscreenCanvas) {
+      const o = new OffscreenCanvas(c.width, c.height);
+      o.getContext("2d").drawImage(c, 0, 0);
+      c = o.transferToImageBitmap();
+    }
+    t.c = c;
+    stamps.set(key, t);
+    return t;
+  }
+  function drawStamp(ctx, t, x, y, align) {
+    const X = x - t.pad - (align === "center" ? t.w / 2 : 0), Y = y - t.H / 2;
+    ctx.drawImage(t.c, Math.round(X * t.k) / t.k, Math.round(Y * t.k) / t.k, t.W, t.H);
+  }
+
   function create(aladin, el, cons, names, opts = {}) {
     const state = {
       place: defaultPlace(),
@@ -358,20 +401,14 @@
     function drawNames(w, h, fov) {
       const f = fov * Math.max(1, 900 / Math.max(w, h));   // küçük ekranda aynı açı daha sıkışık: daha az ad
       const maxRank = f > 110 ? 1 : f > 70 ? 2 : 3;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = `500 ${f > 100 ? 11 : 12}px system-ui, sans-serif`;
+      const font = `500 ${f > 100 ? 11 : 12}px system-ui, sans-serif`;
       for (const [abbr, ra, dec, rank] of cons.labels) {
         if (rank > maxRank) continue;
         if (state.horizon && state.groundAlpha > 0.85 && altaz(ra, dec).alt < -2) continue;   // opak yerin altı
         const p = project(ra, dec);
         if (!p || p[0] < -60 || p[1] < -20 || p[0] > w + 60 || p[1] > h + 20) continue;
         const t = (names[abbr] || abbr).toLocaleUpperCase(locale);
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "rgba(5, 8, 20, 0.7)";
-        ctx.strokeText(t, p[0], p[1]);
-        ctx.fillStyle = "rgba(165, 185, 255, 0.78)";
-        ctx.fillText(t, p[0], p[1]);
+        drawStamp(ctx, textStamp(t, font, "rgba(165, 185, 255, 0.78)", "rgba(5, 8, 20, 0.7)"), p[0], p[1], "center");
       }
     }
 
@@ -482,5 +519,5 @@
     return api;
   }
 
-  global.LichSky = { create, eq2hor, hor2eq, lst, gmst, posAngle, angSep, dirName, defaultPlace, fovFor: fovForBox, MY_PLACE };
+  global.LichSky = { create, eq2hor, hor2eq, lst, gmst, posAngle, angSep, dirName, defaultPlace, fovFor: fovForBox, MY_PLACE, textStamp, drawStamp };
 })(window);

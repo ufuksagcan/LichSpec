@@ -46,6 +46,8 @@ const PROBES = [
   ["GAVO Gaia DR3 XP spectrum (Poltergeist)", "https://dc.g-vo.org/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=" + encodeURIComponent("SELECT source_id, flux, flux_error FROM gdr3spec.spectra WHERE source_id = 604917354477128448")],
   ["IRSA DSS2 HiPS", "https://irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color/properties"],
   ["CDS Mellinger HiPS", "https://alasky.cds.unistra.fr/MellingerRGB/properties"],
+  ["CDS Pan-STARRS1 HiPS", "https://alasky.cds.unistra.fr/Pan-STARRS/DR1/color-z-zg-g/properties"],
+  ["CDS DECaPS2 HiPS", "https://alasky.cds.unistra.fr/DECaPS/DR2/CDS_P_DECaPS_DR2_color/properties"],
 ];
 
 const failures = [];
