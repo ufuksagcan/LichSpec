@@ -310,6 +310,10 @@ async function dumpShot(page, name, { full = false } = {}) {
     log(card.narration);
     log(card.facts);
     if (!card.title || !/Gaia/.test(card.title)) failures.push("Gaia star card did not open");
+    // Gaia DR4 on the card: statically it comes from GAVO's short table (reported, the service can be down)
+    await page.waitForFunction(() => { const b = document.querySelector("#gaia4-box"); return b && !/soruluyor…/.test(b.textContent); }, null, { timeout: 60000 })
+      .catch(() => {});
+    log("Gaia DR4 section:", JSON.stringify(await page.evaluate(() => (document.querySelector("#gaia4-box") || {}).innerText || null)));
     // Poltergeist: XP tayfı GAVO'dan gelir, model tarayıcıda çalışır (GAVO yavaş ya da kapalıysa yalnızca uyarı)
     const tPg = Date.now();
     await page.waitForFunction(() => document.querySelector("#pg-box .pg-facts, #pg-box .note:not(.pg-wait)"), null, { timeout: 90000 }).catch(() => {});

@@ -4,7 +4,8 @@
  *
  * ESA'nın arşivi tarayıcıdan doğrudan okunamıyor (CORS başlığı yok). Bu yüzden sorgu önce sitenin kendi
  * adresindeki "gaia-tap" yoluna gider: server/app.py ve netlify.toml bu yolu ESA'ya aktarır. GitHub Pages
- * aktarma yapamaz; orada tarayıcıya açık bir DR4 yansısı (MIRRORS) gerekir.
+ * aktarma yapamaz; orada ve ESA cevap vermeyince GAVO'nun tarayıcıya açık kısa DR4 tablosu
+ * (gaia.dr4lite: konum, paralaks, öz hareket, parlaklık, dikine hız, RUWE) kullanılır.
  *
  * DR4 kaynak kimlikleri DR3'tekilerden farklı olabilir; eşleme gaiadr4.dr3_neighbourhood tablosundan gelir.
  */
@@ -12,7 +13,7 @@
   "use strict";
   const { L } = global.LichI18n;
   const PROXY = "gaia-tap";
-  const MIRRORS = [];
+  const GAVO = "https://dc.g-vo.org/tap/sync";
   const TIMEOUT = 60000;
 
   /** CSV (tırnaklı alanlar dahil) → [{sütun: metin}]; boş alanlar yazılmaz. */
@@ -60,13 +61,11 @@
   /** ADQL sorgusu. Arşiv "dolu" derse (503) kısa aralıklarla iki kez daha denenir. */
   async function query(adql) {
     let last = null;
-    for (const base of [PROXY, ...MIRRORS]) {
-      for (let k = 0; k < 3 && !dead.has(base); k++) {
-        try { return await ask(base, adql); } catch (e) {
-          if (e.message !== "no-route") last = e;
-          if (!e.busy) break;
-          if (k < 2) await wait(3000 * (k + 1));
-        }
+    for (let k = 0; k < 3 && !dead.has(PROXY); k++) {
+      try { return await ask(PROXY, adql); } catch (e) {
+        if (e.message !== "no-route") last = e;
+        if (!e.busy) break;
+        if (k < 2) await wait(3000 * (k + 1));
       }
     }
     if (last) throw last;
@@ -109,6 +108,25 @@
     return once(`${name}/${id}`, () => query(`SELECT TOP 200 * FROM gaiadr4.${name} WHERE source_id = ${id}`));
   }
 
+  /**
+   * GAVO'nun kısa DR4 satırı. Orada DR3–DR4 kimlik eşlemesi yok: aynı kimlik sorulur ve satır ancak konumu
+   * (öz hareket payıyla) ve biliniyorsa G parlaklığı tutuyorsa kabul edilir; yoksa null.
+   */
+  function lite(star) {
+    const id = digits(star.gaia);
+    return once(`l${id}`, async () => {
+      const g = (await ask(GAVO, `SELECT * FROM gaia.dr4lite WHERE source_id = ${id}`))[0];
+      if (!g) return null;
+      const rad = Math.PI / 180, dd = (g.dec - star.dec) * 3600;
+      const da = ((((g.ra - star.ra) % 360) + 540) % 360 - 180) * Math.cos(star.dec * rad) * 3600;
+      const pm = Math.hypot(+g.pmra || star.pmra || 0, +g.pmdec || star.pmdec || 0) / 1000;   // yay saniyesi/yıl
+      if (!(Math.hypot(da, dd) < 5 + 35 * pm)) return null;
+      if (star.g != null && g.phot_g_mean_mag && Math.abs(g.phot_g_mean_mag - star.g) > 0.5) return null;
+      if (g.phot_bp_mean_mag && g.phot_rp_mean_mag) g.bp_rp = String(g.phot_bp_mean_mag - g.phot_rp_mean_mag);
+      return g;
+    });
+  }
+
   let indexP = null;
   /** source_id ile sorulabilen DR4 tablolarının listesi: [ad, satır, sütun sayısı, açıklama]. */
   function index() {
@@ -146,5 +164,5 @@
     return out.filter((x) => isFinite(x.v));
   }
 
-  global.LichGaia4 = { query, resolve, table, index, has, abundances, parseCsv, MIRRORS };
+  global.LichGaia4 = { query, resolve, table, lite, index, has, abundances, parseCsv };
 })(window);

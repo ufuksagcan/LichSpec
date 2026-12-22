@@ -808,8 +808,7 @@
       box.innerHTML = `
         <dl class="facts">${rows.join("")}</dl>
         <div id="g4-chem"></div>
-        ${files.length ? `<p class="note">${L("Her gözlem anının ölçümleri ve tayflar, ESA'dan dosya olarak:", "Measurements at every observation and spectra, as files from ESA:")}<br>${files.map(([t, , tr, en, fmt]) =>
-          `<a href="https://gea.esac.esa.int/data-server/data?ID=Gaia+DR4+${encodeURIComponent(id)}&RETRIEVAL_TYPE=${t}&FORMAT=${fmt || "csv"}" target="_blank" rel="noopener">${L(tr, en)}</a>`).join(" · ")}</p>` : ""}
+        ${files.length ? `<p class="note">${L("Her gözlem anının ölçümleri ve tayflar, ESA'dan dosya olarak:", "Measurements at every observation and spectra, as files from ESA:")}<br>${dr4FileLinks(files, id)}</p>` : ""}
         <details><summary>${L(`Bu yıldızın kesin bulunduğu DR4 tabloları (${known.length})`, `DR4 tables this star is in (${known.length})`)}</summary>${known.map(item).join("")}</details>
         <details><summary>${L(`Öbür DR4 tabloları (${maybe.length}): açınca sorulur`, `Other DR4 tables (${maybe.length}): asked when opened`)}</summary>${maybe.map(item).join("")}</details>`;
       box.querySelectorAll("details.g4-t").forEach((d) => d.addEventListener("toggle", () => { if (d.open && !d.dataset.ok) gaia4Table(d, id); }));
@@ -821,14 +820,42 @@
       if (fl.in_ap_chem === "true") gaia4Chem($("#g4-chem"), id);
     } catch (e) {
       if (!box.isConnected) return;
+      const g = await G4.lite(s).catch(() => null);
+      if (!box.isConnected) return;
+      if (g) { gaia4Lite(box, s, g, e); return; }
       box.innerHTML = e.code === "NO_ROUTE"
-        ? `<p class="note">${L("ESA, DR4 arşivinin doğrudan tarayıcıdan okunmasına izin vermiyor. Bu bölüm, site kendi sunucusuyla (<code>python server/app.py</code>) ya da Netlify'da açılınca çalışır. Kartın geri kalanı Gaia DR3'ten geliyor.",
-          "ESA does not let browsers read the DR4 archive directly. This section works when the site runs with its own server (<code>python server/app.py</code>) or on Netlify. The rest of the card comes from Gaia DR3.")}</p>`
+        ? `<p class="note">${L("ESA, DR4 arşivinin doğrudan tarayıcıdan okunmasına izin vermiyor; GAVO'nun kısa DR4 tablosundan da bu yıldız alınamadı. Bölümün tamamı, site kendi sunucusuyla (<code>python server/app.py</code>) ya da Netlify'da açılınca çalışır. Kartın geri kalanı Gaia DR3'ten geliyor.",
+          "ESA does not let browsers read the DR4 archive directly, and this star could not be read from GAVO's short DR4 table either. The full section works when the site runs with its own server (<code>python server/app.py</code>) or on Netlify. The rest of the card comes from Gaia DR3.")}</p>`
         : `<p class="note">${L("Gaia DR4 şu an alınamadı: ", "Gaia DR4 could not be read right now: ")}${esc(e.message || e)}
           <button class="btn" type="button" id="g4-retry" style="margin-left:6px">${L("Yeniden dene", "Try again")}</button></p>`;
       const b = $("#g4-retry");
       if (b) b.onclick = () => gaia4Box(box, s);
     }
+  }
+
+  const dr4FileLinks = (files, id) => files.map(([t, , tr, en, fmt]) =>
+    `<a href="https://gea.esac.esa.int/data-server/data?ID=Gaia+DR4+${encodeURIComponent(id)}&RETRIEVAL_TYPE=${t}&FORMAT=${fmt || "csv"}" target="_blank" rel="noopener">${L(tr, en)}</a>`).join(" · ");
+
+  /** ESA'ya ulaşılamayınca (ya da GitHub Pages'te) GAVO'nun kısa DR4 satırı ve ESA'nın dosya bağlantıları. */
+  function gaia4Lite(box, s, g, err) {
+    const rows = [];
+    const f = (k, v) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
+    const pm = (v, e, nd) => D.fmt(+v, nd) + (e != null ? ` ± ${D.fmt(+e, nd)}` : "");
+    f(L("Kaynak", "Source"), `Gaia DR4 ${esc(g.source_id)} <span class="src">GAVO</span>`);
+    if (g.phot_g_mean_mag) f(L("G kadir", "G magnitude"), D.fmt(+g.phot_g_mean_mag, 3));
+    if (g.bp_rp) f("BP−RP", D.fmt(+g.bp_rp, 3));
+    if (g.parallax) f(L("Paralaks", "Parallax"), `${pm(g.parallax, g.parallax_error, 3)} mas`);
+    if (g.pmra && g.pmdec) f(L("Öz hareket", "Proper motion"), `${D.fmt(Math.hypot(+g.pmra, +g.pmdec), 2)} ${L("mas/yıl", "mas/yr")}`);
+    if (g.radial_velocity) f(L("Dikine hız", "Radial velocity"), `${pm(g.radial_velocity, g.radial_velocity_error, 2)} km/s`);
+    if (g.ruwe) f("RUWE", D.fmt(+g.ruwe, 2));
+    box.innerHTML = `<dl class="facts">${rows.join("")}</dl>
+      <p class="note">${L("Ölçüm dosyaları, doğrudan ESA'dan (her yıldızda hepsi olmaz):", "Measurement files, straight from ESA (not every star has all of them):")}<br>${dr4FileLinks(DR4_FILES, g.source_id)}</p>
+      <p class="note">${err.code === "NO_ROUTE"
+        ? L("Bu, DR4'ün kısa tablosu. Element bollukları ve bütün DR4 tabloları, site kendi sunucusuyla ya da Netlify'da açılınca görünür.", "This is the short DR4 table. The element abundances and all DR4 tables appear when the site runs with its own server or on Netlify.")
+        : `${L("ESA arşivi cevap vermedi, bu DR4'ün kısa tablosu: ", "ESA's archive did not answer, so this is the short DR4 table: ")}${esc(err.message || err)}
+          <button class="btn" type="button" id="g4-retry" style="margin-left:6px">${L("Yeniden dene", "Try again")}</button>`}</p>`;
+    const b = $("#g4-retry");
+    if (b) b.onclick = () => gaia4Box(box, s);
   }
 
   /** DR4'ün RVS tayfından ölçtüğü element bollukları (DR3'te kartta 6 taneydi, DR4 tablosunda 21). */
