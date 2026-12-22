@@ -122,12 +122,23 @@
     return star.g == null || !g.phot_g_mean_mag || Math.abs(g.phot_g_mean_mag - star.g) <= 0.5;
   }
 
-  /** GAVO'nun kısa DR4 satırı (birkaç saniyede gelir): aynı kimlikli satır bu yıldıza uymuyorsa null. */
+  /**
+   * GAVO'nun kısa DR4 satırı. Önce aynı kimlik sorulur. Yoksa (kimliği değişen ~%5) Gaia'dan gelen kartlarda
+   * yıldızın yerine bakılır; orada parlaklığı tutan tek bir kaynak varsa odur. Emin olunamazsa null.
+   */
   function lite(star) {
     const id = digits(star.gaia);
     return once(`l${id}`, async () => {
-      const g = (await ask(GAVO, `SELECT * FROM gaia.dr4lite WHERE source_id = ${id}`))[0];
-      if (!g || !matches(star, g)) return null;
+      let g = (await ask(GAVO, `SELECT * FROM gaia.dr4lite WHERE source_id = ${id}`))[0];
+      if (!g || !matches(star, g)) {
+        if (star._origin !== "gaia" || star.g == null) return null;
+        const pm = Math.hypot(star.pmra || 0, star.pmdec || 0) / 1000;
+        const r = (1 + 2 * pm) / 3600;             // DR3 2016,0 → DR4 2017,5 kayması ve pay
+        const near = (await ask(GAVO, `SELECT TOP 50 * FROM gaia.dr4lite WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${+star.ra}, ${+star.dec}, ${r.toFixed(7)}))`))
+          .filter((x) => x.phot_g_mean_mag && Math.abs(x.phot_g_mean_mag - star.g) <= 0.1);
+        if (near.length !== 1) return null;
+        g = near[0];
+      }
       if (g.phot_bp_mean_mag && g.phot_rp_mean_mag) g.bp_rp = String(g.phot_bp_mean_mag - g.phot_rp_mean_mag);
       return g;
     });

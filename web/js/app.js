@@ -865,17 +865,17 @@
     };
 
     const q = ask(guess);
-    const liteP = G4.lite(s).then((g) => { showLite(g); return !!g; }).catch(() => false);
+    const liteP = G4.lite(s).then((g) => { showLite(g); return g ? g.source_id : null; }).catch(() => null);
     let srcErr = null;
-    const srcP = q.src.then((r) => !!r[0] && G4.matches(s, r[0])).catch((e) => { srcErr = e; return false; });
-    // aynı kimliği GAVO ya da ESA'dan hangisi önce doğrularsa
-    const same = await new Promise((ok) => {
-      liteP.then((v) => v && ok(true));
-      srcP.then((v) => v && ok(true));
-      Promise.all([liteP, srcP]).then(() => ok(false));
+    const srcP = q.src.then((r) => (r[0] && G4.matches(s, r[0]) ? guess : null)).catch((e) => { srcErr = e; return null; });
+    // DR4 kimliğini GAVO ya da ESA'dan hangisi önce doğrularsa
+    const found = await new Promise((ok) => {
+      liteP.then((v) => v && ok(v));
+      srcP.then((v) => v && ok(v));
+      Promise.all([liteP, srcP]).then(() => ok(null));
     });
     if (!current()) return;
-    if (same) await render(guess, q);
+    if (found) await render(found, found === guess ? q : ask(found));
     else if (srcErr) failed(srcErr);               // kimlik sınanamadı; eşleme tablosu da aynı arşivde
     else {
       try {
@@ -895,8 +895,8 @@
     if (fail.code === "NO_ROUTE") {
       state.innerHTML = id
         ? L("Bu, DR4'ün kısa tablosu. Element bollukları ve bütün DR4 tabloları, site kendi sunucusuyla ya da Netlify'da açılınca görünür.", "This is the short DR4 table. The element abundances and all DR4 tables appear when the site runs with its own server or on Netlify.")
-        : L("ESA, DR4 arşivinin doğrudan tarayıcıdan okunmasına izin vermiyor; GAVO'nun kısa DR4 tablosundan da bu yıldız alınamadı. Bölümün tamamı, site kendi sunucusuyla (<code>python server/app.py</code>) ya da Netlify'da açılınca çalışır. Kartın geri kalanı Gaia DR3'ten geliyor.",
-          "ESA does not let browsers read the DR4 archive directly, and this star could not be read from GAVO's short DR4 table either. The full section works when the site runs with its own server (<code>python server/app.py</code>) or on Netlify. The rest of the card comes from Gaia DR3.");
+        : L("ESA, DR4 arşivinin doğrudan tarayıcıdan okunmasına izin vermiyor; GAVO'nun kısa DR4 tablosunda da bu yıldız kesin olarak eşleştirilemedi ya da tabloya ulaşılamadı. Bölümün tamamı, site kendi sunucusuyla (<code>python server/app.py</code>) ya da Netlify'da açılınca çalışır. Kartın geri kalanı Gaia DR3'ten geliyor.",
+          "ESA does not let browsers read the DR4 archive directly, and this star could not be matched with certainty in GAVO's short DR4 table, or the table could not be reached. The full section works when the site runs with its own server (<code>python server/app.py</code>) or on Netlify. The rest of the card comes from Gaia DR3.");
       return;
     }
     state.innerHTML = `${id ? L("ESA'dan bazı DR4 bilgileri alınamadı: ", "Some DR4 data could not be read from ESA: ") : L("Gaia DR4 şu an alınamadı: ", "Gaia DR4 could not be read right now: ")}${esc(fail.message || fail)}
