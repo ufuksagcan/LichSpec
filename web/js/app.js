@@ -763,30 +763,35 @@
     ["RESIDUAL_IMAGE", "has_residual_image", "Artık görüntü (FITS)", "Residual image (FITS)", "fits"],
   ];
 
-  /** Kartın DR4 bölümü: yıldızın DR4 kimliği bulunur, özet ölçümler ve bulunduğu bütün tablolar gösterilir. */
+  const dr4FileLinks = (files, id) => files.map(([t, , tr, en, fmt]) =>
+    `<a href="https://gea.esac.esa.int/data-server/data?ID=Gaia+DR4+${encodeURIComponent(id)}&RETRIEVAL_TYPE=${t}&FORMAT=${fmt || "csv"}" target="_blank" rel="noopener">${L(tr, en)}</a>`).join(" · ");
+
+  /**
+   * Kartın DR4 bölümü. Hiçbir parça öbürünü beklemez: GAVO'nun kısa satırı, ESA'nın ana satırı, tablo bayrakları ve
+   * element bollukları aynı anda sorulur, her biri geldiği anda yerine yazılır. DR3 kimliği DR4'te de aynı
+   * yıldızsa (çoğunda öyle) eşleme tablosu hiç sorulmaz.
+   */
   async function gaia4Box(box, s) {
     if (!box || !window.LichGaia4) return;
     const G4 = window.LichGaia4;
-    box.innerHTML = `<p class="note">${L("Gaia DR4 soruluyor… (ESA arşivi yoğunsa yarım dakikayı bulabilir)", "Asking Gaia DR4… (this can take half a minute when ESA's archive is busy)")}</p>`;
-    try {
-      const id = await G4.resolve(s.gaia);
-      if (!box.isConnected) return;
-      if (!id) {
-        box.innerHTML = `<p class="note">${L("Bu yıldızın DR4'te güvenilir bir eşleşmesi yok.", "This star has no reliable match in DR4.")}</p>`;
-        return;
-      }
-      const [src, flg, list] = await Promise.all([G4.table("gaia_source", id), G4.table("all_source_flags", id), G4.index()]);
-      if (!box.isConnected) return;
-      const g = { ...src[0] }, fl = flg[0] || {};
+    box.innerHTML = `<dl class="facts" id="g4-sum"></dl><div id="g4-chem"></div><div id="g4-more"></div>
+      <p class="note" id="g4-state">${L("Gaia DR4 soruluyor…", "Asking Gaia DR4…")}</p>`;
+    const el = (id) => box.querySelector(id);
+    const root = el("#g4-sum");
+    const current = () => root.isConnected;          // "Yeniden dene" bölümü baştan kurar; eski sorgular ona yazmasın
+    const guess = String(s.gaia);
+    let id = null, lite = null, src = null, plx = null, flags = {};
+
+    const summary = () => {
+      const g = { ...lite, ...src, ...(plx || {}) };
       const rows = [];
-      const f = (k, v, src2) => rows.push(`<dt>${k}</dt><dd>${v}${src2 ? `<span class="src">${esc(src2)}</span>` : ""}</dd>`);
+      const f = (k, v, from) => rows.push(`<dt>${k}</dt><dd>${v}${from ? `<span class="src">${esc(from)}</span>` : ""}</dd>`);
       const pm = (v, e, nd) => D.fmt(+v, nd) + (e != null ? ` ± ${D.fmt(+e, nd)}` : "");
-      f(L("Kaynak", "Source"), `Gaia DR4 ${esc(id)}`);
+      f(L("Kaynak", "Source"), `Gaia DR4 ${esc(id)}`, src ? "" : "GAVO");
       if (g.phot_g_mean_mag) f(L("G kadir", "G magnitude"), D.fmt(+g.phot_g_mean_mag, 3));
-      if (g.parallax) f(L("Paralaks", "Parallax"), `${pm(g.parallax, g.parallax_error, 3)} mas${g.unreliable_astrometry === "true" ? L(" (güvenilmez)", " (unreliable)") : ""}`);
-      // Çift yıldızlarda gaia_source paralaksı boş bırakıp değeri veren çift yıldız tablosunu yazıyor; o tablo sonradan sorulur.
-      const nss = !g.parallax && /^nss_[a-z_]+$/.test(g.astrometry_origin || "") ? g.astrometry_origin : null;
-      if (nss) f(L("Paralaks", "Parallax"), `<span id="g4-plx">…</span>`, nss);
+      if (g.bp_rp) f("BP−RP", D.fmt(+g.bp_rp, 3));
+      if (g.parallax) f(L("Paralaks", "Parallax"), `${pm(g.parallax, g.parallax_error, 3)} mas${g.unreliable_astrometry === "true" ? L(" (güvenilmez)", " (unreliable)") : ""}`, plx && src.astrometry_origin);
+      if (g.pmra && g.pmdec) f(L("Öz hareket", "Proper motion"), `${D.fmt(Math.hypot(+g.pmra, +g.pmdec), 2)} ${L("mas/yıl", "mas/yr")}`);
       if (g.radial_velocity) f(L("Dikine hız", "Radial velocity"), `${pm(g.radial_velocity, g.radial_velocity_error, 2)} km/s`);
       if (g.teff) f(L("Sıcaklık", "Temperature"), `${D.fmtInt(+g.teff)} K`, g.ap_origin);
       if (g.logg) f("log g", D.fmt(+g.logg, 2), g.ap_origin);
@@ -797,81 +802,114 @@
         const c = g.phot_variable_best_class;
         f(L("Değişkenlik", "Variability"), c ? esc(L(VARI_TR[c] || c, c)) : L("değişen", "variable"));
       }
-      if (+fl.non_single_star > 0) f(L("Çift yıldız", "Double star"), L("DR4'te çift yıldız çözümü var", "DR4 has a non-single-star solution"));
+      if (+flags.non_single_star > 0 || /^nss_/.test(g.astrometry_origin || "")) f(L("Çift yıldız", "Double star"), L("DR4'te çift yıldız çözümü var", "DR4 has a non-single-star solution"));
+      root.innerHTML = rows.join("");
+    };
+    /** Bayraklar gelmeden: olabilecek bütün dosyalar. Gelince: yıldızın gerçekten bulunduğu dosyalar ve tablolar. */
+    const files = (list, note) => list.length ? `<p class="note">${note}<br>${dr4FileLinks(list, id)}</p>` : "";
+    const allFiles = () => files(DR4_FILES, L("Ölçüm dosyaları, doğrudan ESA'dan (her yıldızda hepsi olmaz):", "Measurement files, straight from ESA (not every star has all of them):"));
 
-      // bayrağı "yok" diyen tablolar gizlenir; bayrağı olmayanlar sorulmadan bilinemez
+    const showLite = (g) => {
+      if (!current() || !g || src) return;
+      lite = g; id = g.source_id;
+      summary();
+      if (!el("#g4-more").innerHTML) el("#g4-more").innerHTML = allFiles();
+    };
+    const showSrc = (g) => {
+      if (!current()) return;
+      src = g; id = g.source_id;
+      summary();
+      // Çift yıldızlarda gaia_source paralaksı boş bırakıp değeri veren çift yıldız tablosunu yazıyor
+      if (!g.parallax && /^nss_[a-z_]+$/.test(g.astrometry_origin || "")) {
+        G4.table(g.astrometry_origin, id).then((r) => {
+          if (!current() || !r[0] || !r[0].parallax) return;
+          plx = { parallax: r[0].parallax, parallax_error: r[0].parallax_error };
+          summary();
+        }).catch(() => { /* tablo listeden de açılabilir */ });
+      }
+    };
+    const showTables = (fl, list) => {
+      if (!current()) return;
+      flags = fl;
+      summary();
       const known = list.filter((t) => G4.has(t[0], fl) === true);
       const maybe = list.filter((t) => G4.has(t[0], fl) === null);
       const item = (t) => `<details class="g4-t" data-t="${esc(t[0])}"><summary>${esc(t[0])} <span class="src">${t[2]} ${L("sütun", "columns")}</span></summary>
         <p class="note" lang="en">${esc(t[3])}</p><div class="g4-r"></div></details>`;
-      const files = DR4_FILES.filter(([, k]) => fl[k] && fl[k] !== "false" && fl[k] !== "0");
-      box.innerHTML = `
-        <dl class="facts">${rows.join("")}</dl>
-        <div id="g4-chem"></div>
-        ${files.length ? `<p class="note">${L("Her gözlem anının ölçümleri ve tayflar, ESA'dan dosya olarak:", "Measurements at every observation and spectra, as files from ESA:")}<br>${dr4FileLinks(files, id)}</p>` : ""}
+      el("#g4-more").innerHTML = `${files(DR4_FILES.filter(([, k]) => fl[k] && fl[k] !== "false" && fl[k] !== "0"),
+        L("Her gözlem anının ölçümleri ve tayflar, ESA'dan dosya olarak:", "Measurements at every observation and spectra, as files from ESA:"))}
         <details><summary>${L(`Bu yıldızın kesin bulunduğu DR4 tabloları (${known.length})`, `DR4 tables this star is in (${known.length})`)}</summary>${known.map(item).join("")}</details>
         <details><summary>${L(`Öbür DR4 tabloları (${maybe.length}): açınca sorulur`, `Other DR4 tables (${maybe.length}): asked when opened`)}</summary>${maybe.map(item).join("")}</details>`;
-      box.querySelectorAll("details.g4-t").forEach((d) => d.addEventListener("toggle", () => { if (d.open && !d.dataset.ok) gaia4Table(d, id); }));
-      if (nss) {
-        const el = $("#g4-plx");
-        G4.table(nss, id).then((r) => { el.textContent = r[0] && r[0].parallax ? `${pm(r[0].parallax, r[0].parallax_error, 3)} mas` : "—"; })
-          .catch(() => { el.textContent = L("alınamadı", "could not be read"); });
-      }
-      if (fl.in_ap_chem === "true") gaia4Chem($("#g4-chem"), id);
-    } catch (e) {
-      if (!box.isConnected) return;
-      const g = await G4.lite(s).catch(() => null);
-      if (!box.isConnected) return;
-      if (g) { gaia4Lite(box, s, g, e); return; }
-      box.innerHTML = e.code === "NO_ROUTE"
-        ? `<p class="note">${L("ESA, DR4 arşivinin doğrudan tarayıcıdan okunmasına izin vermiyor; GAVO'nun kısa DR4 tablosundan da bu yıldız alınamadı. Bölümün tamamı, site kendi sunucusuyla (<code>python server/app.py</code>) ya da Netlify'da açılınca çalışır. Kartın geri kalanı Gaia DR3'ten geliyor.",
-          "ESA does not let browsers read the DR4 archive directly, and this star could not be read from GAVO's short DR4 table either. The full section works when the site runs with its own server (<code>python server/app.py</code>) or on Netlify. The rest of the card comes from Gaia DR3.")}</p>`
-        : `<p class="note">${L("Gaia DR4 şu an alınamadı: ", "Gaia DR4 could not be read right now: ")}${esc(e.message || e)}
-          <button class="btn" type="button" id="g4-retry" style="margin-left:6px">${L("Yeniden dene", "Try again")}</button></p>`;
-      const b = $("#g4-retry");
-      if (b) b.onclick = () => gaia4Box(box, s);
+      const at = id;
+      box.querySelectorAll("details.g4-t").forEach((d) => d.addEventListener("toggle", () => { if (d.open && !d.dataset.ok) gaia4Table(d, at); }));
+    };
+
+    const listP = G4.index();
+    listP.catch(() => { /* render() içinde ele alınır */ });
+    let fail = null;
+    const failed = (e) => { if (!fail || fail.code === "NO_ROUTE") fail = e; };
+    /** Bir kimliğin üç ESA sorgusu birden. Kimlik doğrulanana dek hiçbiri karta yazılmaz. */
+    const ask = (x) => {
+      const q = { src: G4.table("gaia_source", x), flags: G4.table("all_source_flags", x), chem: G4.table("ap_chem", x) };
+      Object.values(q).forEach((p) => p.catch(() => { /* render() içinde ele alınır */ }));
+      return q;
+    };
+    /** Kimliği doğrulanmış yıldızın parçaları: her biri geldiği anda yazılır. */
+    const render = (x, q) => {
+      id = x;
+      return Promise.all([
+        q.src.then((r) => { if (r[0]) showSrc(r[0]); }).catch(failed),
+        Promise.all([q.flags, listP]).then(([f, list]) => showTables(f[0] || {}, list)).catch(failed),
+        q.chem.then((r) => { if (current()) gaia4Chem(el("#g4-chem"), r); }).catch(failed),
+      ]);
+    };
+
+    const q = ask(guess);
+    const liteP = G4.lite(s).then((g) => { showLite(g); return !!g; }).catch(() => false);
+    let srcErr = null;
+    const srcP = q.src.then((r) => !!r[0] && G4.matches(s, r[0])).catch((e) => { srcErr = e; return false; });
+    // aynı kimliği GAVO ya da ESA'dan hangisi önce doğrularsa
+    const same = await new Promise((ok) => {
+      liteP.then((v) => v && ok(true));
+      srcP.then((v) => v && ok(true));
+      Promise.all([liteP, srcP]).then(() => ok(false));
+    });
+    if (!current()) return;
+    if (same) await render(guess, q);
+    else if (srcErr) failed(srcErr);               // kimlik sınanamadı; eşleme tablosu da aynı arşivde
+    else {
+      try {
+        const real = await G4.resolve(guess);
+        if (!current()) return;
+        if (!real) {
+          el("#g4-state").textContent = L("Bu yıldızın DR4'te güvenilir bir eşleşmesi yok.", "This star has no reliable match in DR4.");
+          return;
+        }
+        await render(real, real === guess ? q : ask(real));
+      } catch (e) { failed(e); }
     }
-  }
-
-  const dr4FileLinks = (files, id) => files.map(([t, , tr, en, fmt]) =>
-    `<a href="https://gea.esac.esa.int/data-server/data?ID=Gaia+DR4+${encodeURIComponent(id)}&RETRIEVAL_TYPE=${t}&FORMAT=${fmt || "csv"}" target="_blank" rel="noopener">${L(tr, en)}</a>`).join(" · ");
-
-  /** ESA'ya ulaşılamayınca (ya da GitHub Pages'te) GAVO'nun kısa DR4 satırı ve ESA'nın dosya bağlantıları. */
-  function gaia4Lite(box, s, g, err) {
-    const rows = [];
-    const f = (k, v) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
-    const pm = (v, e, nd) => D.fmt(+v, nd) + (e != null ? ` ± ${D.fmt(+e, nd)}` : "");
-    f(L("Kaynak", "Source"), `Gaia DR4 ${esc(g.source_id)} <span class="src">GAVO</span>`);
-    if (g.phot_g_mean_mag) f(L("G kadir", "G magnitude"), D.fmt(+g.phot_g_mean_mag, 3));
-    if (g.bp_rp) f("BP−RP", D.fmt(+g.bp_rp, 3));
-    if (g.parallax) f(L("Paralaks", "Parallax"), `${pm(g.parallax, g.parallax_error, 3)} mas`);
-    if (g.pmra && g.pmdec) f(L("Öz hareket", "Proper motion"), `${D.fmt(Math.hypot(+g.pmra, +g.pmdec), 2)} ${L("mas/yıl", "mas/yr")}`);
-    if (g.radial_velocity) f(L("Dikine hız", "Radial velocity"), `${pm(g.radial_velocity, g.radial_velocity_error, 2)} km/s`);
-    if (g.ruwe) f("RUWE", D.fmt(+g.ruwe, 2));
-    box.innerHTML = `<dl class="facts">${rows.join("")}</dl>
-      <p class="note">${L("Ölçüm dosyaları, doğrudan ESA'dan (her yıldızda hepsi olmaz):", "Measurement files, straight from ESA (not every star has all of them):")}<br>${dr4FileLinks(DR4_FILES, g.source_id)}</p>
-      <p class="note">${err.code === "NO_ROUTE"
+    if (!current()) return;
+    const state = el("#g4-state");
+    if (!fail) { state.remove(); return; }
+    if (id && !el("#g4-more").innerHTML) el("#g4-more").innerHTML = allFiles();
+    if (fail.code === "NO_ROUTE") {
+      state.innerHTML = id
         ? L("Bu, DR4'ün kısa tablosu. Element bollukları ve bütün DR4 tabloları, site kendi sunucusuyla ya da Netlify'da açılınca görünür.", "This is the short DR4 table. The element abundances and all DR4 tables appear when the site runs with its own server or on Netlify.")
-        : `${L("ESA arşivi cevap vermedi, bu DR4'ün kısa tablosu: ", "ESA's archive did not answer, so this is the short DR4 table: ")}${esc(err.message || err)}
-          <button class="btn" type="button" id="g4-retry" style="margin-left:6px">${L("Yeniden dene", "Try again")}</button>`}</p>`;
-    const b = $("#g4-retry");
-    if (b) b.onclick = () => gaia4Box(box, s);
+        : L("ESA, DR4 arşivinin doğrudan tarayıcıdan okunmasına izin vermiyor; GAVO'nun kısa DR4 tablosundan da bu yıldız alınamadı. Bölümün tamamı, site kendi sunucusuyla (<code>python server/app.py</code>) ya da Netlify'da açılınca çalışır. Kartın geri kalanı Gaia DR3'ten geliyor.",
+          "ESA does not let browsers read the DR4 archive directly, and this star could not be read from GAVO's short DR4 table either. The full section works when the site runs with its own server (<code>python server/app.py</code>) or on Netlify. The rest of the card comes from Gaia DR3.");
+      return;
+    }
+    state.innerHTML = `${id ? L("ESA'dan bazı DR4 bilgileri alınamadı: ", "Some DR4 data could not be read from ESA: ") : L("Gaia DR4 şu an alınamadı: ", "Gaia DR4 could not be read right now: ")}${esc(fail.message || fail)}
+      <button class="btn" type="button" id="g4-retry" style="margin-left:6px">${L("Yeniden dene", "Try again")}</button>`;
+    el("#g4-retry").onclick = () => gaia4Box(box, s);
   }
 
   /** DR4'ün RVS tayfından ölçtüğü element bollukları (DR3'te kartta 6 taneydi, DR4 tablosunda 21). */
-  async function gaia4Chem(el, id) {
-    try {
-      const rows = await window.LichGaia4.table("ap_chem", id);
-      const ab = rows.length ? window.LichGaia4.abundances(rows[0]) : [];
-      if (!el || !el.isConnected || !ab.length) return;
-      el.innerHTML = `<dl class="facts" style="margin-top:10px">${ab.map((a) => `<dt>${esc(a.el)}</dt><dd>${D.fmt(a.v, 2)}${isFinite(a.lo) && isFinite(a.hi)
-        ? ` <span class="pm">(${D.fmt(a.lo, 2)} … ${D.fmt(a.hi, 2)})</span>` : ""}<span class="src">${a.cal ? L("DR4 RVS, kalibre", "DR4 RVS, calibrated") : "DR4 RVS"}</span></dd>`).join("")}</dl>`;
-    } catch (e) {
-      if (!el || !el.isConnected) return;
-      el.innerHTML = `<p class="note">${L("Element bollukları alınamadı: ", "The element abundances could not be read: ")}${esc(e.message || e)}
-        <button class="btn" type="button" style="margin-left:6px">${L("Yeniden dene", "Try again")}</button></p>`;
-      el.querySelector("button").onclick = () => gaia4Chem(el, id);
-    }
+  function gaia4Chem(el, rows) {
+    const ab = rows.length ? window.LichGaia4.abundances(rows[0]) : [];
+    if (!ab.length) return;
+    el.innerHTML = `<dl class="facts" style="margin-top:10px">${ab.map((a) => `<dt>${esc(a.el)}</dt><dd>${D.fmt(a.v, 2)}${isFinite(a.lo) && isFinite(a.hi)
+      ? ` <span class="pm">(${D.fmt(a.lo, 2)} … ${D.fmt(a.hi, 2)})</span>` : ""}<span class="src">${a.cal ? L("DR4 RVS, kalibre", "DR4 RVS, calibrated") : "DR4 RVS"}</span></dd>`).join("")}</dl>`;
   }
 
   /** Bir DR4 tablosunu aç: yıldızın o tablodaki bütün dolu sütunları. */

@@ -297,6 +297,8 @@ async function dumpShot(page, name, { full = false } = {}) {
     await page.mouse.click(target.x, target.y);
     const tCard = Date.now();
     await page.waitForTimeout(1500);
+    const dr4First = page.waitForFunction(() => document.querySelector("#g4-sum dt"), null, { timeout: 60000 })
+      .then(() => log(`Gaia DR4 summary after ${((Date.now() - tCard) / 1000).toFixed(1)}s`)).catch(() => log("WARNING: no Gaia DR4 summary"));
     await page.waitForFunction(() => !document.querySelector("#gaia-detail-status") ||
       /alınamadı/.test(document.querySelector("#gaia-detail-status").textContent), null, { timeout: 60000 }).catch(() => {});
     log(`card details after ${((Date.now() - tCard) / 1000).toFixed(1)}s`);
@@ -311,8 +313,9 @@ async function dumpShot(page, name, { full = false } = {}) {
     log(card.facts);
     if (!card.title || !/Gaia/.test(card.title)) failures.push("Gaia star card did not open");
     // Gaia DR4 on the card: statically it comes from GAVO's short table (reported, the service can be down)
-    await page.waitForFunction(() => { const b = document.querySelector("#gaia4-box"); return b && !/soruluyor…/.test(b.textContent); }, null, { timeout: 60000 })
+    await page.waitForFunction(() => { const b = document.querySelector("#gaia4-box"); return b && b.querySelector("#g4-sum dt") && !/soruluyor…/.test(b.textContent); }, null, { timeout: 60000 })
       .catch(() => {});
+    await dr4First;
     log("Gaia DR4 section:", JSON.stringify(await page.evaluate(() => (document.querySelector("#gaia4-box") || {}).innerText || null)));
     // Poltergeist: XP tayfı GAVO'dan gelir, model tarayıcıda çalışır (GAVO yavaş ya da kapalıysa yalnızca uyarı)
     const tPg = Date.now();

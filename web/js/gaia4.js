@@ -65,7 +65,7 @@
       try { return await ask(PROXY, adql); } catch (e) {
         if (e.message !== "no-route") last = e;
         if (!e.busy) break;
-        if (k < 2) await wait(3000 * (k + 1));
+        if (k < 2) await wait(1000 * (k + 1));
       }
     }
     if (last) throw last;
@@ -79,15 +79,16 @@
     if (!s) throw new Error(L("Gaia kimliği yok", "no Gaia identifier"));
     return s;
   };
-  const cache = new Map();
-  /** Aynı sorgu sayfada bir kez yapılır; hata önbellekte kalmaz. */
+  const inFlight = new Map();
+  /** Süren bir sorgu ikinci kez gönderilmez. Sonuç saklanmaz: kart her açılışta arşivdeki güncel değeri sorar. */
   function once(key, fn) {
-    if (!cache.has(key)) {
+    if (!inFlight.has(key)) {
       const p = fn();
-      cache.set(key, p);
-      p.catch(() => cache.delete(key));
+      const done = () => { if (inFlight.get(key) === p) inFlight.delete(key); };
+      inFlight.set(key, p);
+      p.then(done, done);
     }
-    return cache.get(key);
+    return inFlight.get(key);
   }
 
   /** DR3 kimliği → DR4 kimliği ("aynı cisim" işaretli en yakın eşleşme). Eşleşme yoksa null. */
@@ -109,19 +110,24 @@
   }
 
   /**
-   * GAVO'nun kısa DR4 satırı. Orada DR3–DR4 kimlik eşlemesi yok: aynı kimlik sorulur ve satır ancak konumu
-   * (öz hareket payıyla) ve biliniyorsa G parlaklığı tutuyorsa kabul edilir; yoksa null.
+   * DR4 satırı bu yıldız mı: konumu (öz hareket payıyla) ve biliniyorsa G parlaklığı tutuyor mu? Yıldızların
+   * ~%95'inin DR4 kimliği DR3'tekiyle aynı (LichSpec'in 220 bin yıldızında ölçüldü); bu denetim sayesinde
+   * yavaş eşleme tablosu (dr3_neighbourhood) yalnızca kalanlar için sorulur.
    */
+  function matches(star, g) {
+    const rad = Math.PI / 180, dd = (g.dec - star.dec) * 3600;
+    const da = ((((g.ra - star.ra) % 360) + 540) % 360 - 180) * Math.cos(star.dec * rad) * 3600;
+    const pm = Math.hypot(+g.pmra || star.pmra || 0, +g.pmdec || star.pmdec || 0) / 1000;   // yay saniyesi/yıl
+    if (!(Math.hypot(da, dd) < 5 + 35 * pm)) return false;
+    return star.g == null || !g.phot_g_mean_mag || Math.abs(g.phot_g_mean_mag - star.g) <= 0.5;
+  }
+
+  /** GAVO'nun kısa DR4 satırı (birkaç saniyede gelir): aynı kimlikli satır bu yıldıza uymuyorsa null. */
   function lite(star) {
     const id = digits(star.gaia);
     return once(`l${id}`, async () => {
       const g = (await ask(GAVO, `SELECT * FROM gaia.dr4lite WHERE source_id = ${id}`))[0];
-      if (!g) return null;
-      const rad = Math.PI / 180, dd = (g.dec - star.dec) * 3600;
-      const da = ((((g.ra - star.ra) % 360) + 540) % 360 - 180) * Math.cos(star.dec * rad) * 3600;
-      const pm = Math.hypot(+g.pmra || star.pmra || 0, +g.pmdec || star.pmdec || 0) / 1000;   // yay saniyesi/yıl
-      if (!(Math.hypot(da, dd) < 5 + 35 * pm)) return null;
-      if (star.g != null && g.phot_g_mean_mag && Math.abs(g.phot_g_mean_mag - star.g) > 0.5) return null;
+      if (!g || !matches(star, g)) return null;
       if (g.phot_bp_mean_mag && g.phot_rp_mean_mag) g.bp_rp = String(g.phot_bp_mean_mag - g.phot_rp_mean_mag);
       return g;
     });
@@ -164,5 +170,5 @@
     return out.filter((x) => isFinite(x.v));
   }
 
-  global.LichGaia4 = { query, resolve, table, lite, index, has, abundances, parseCsv };
+  global.LichGaia4 = { query, resolve, table, lite, matches, index, has, abundances, parseCsv };
 })(window);
