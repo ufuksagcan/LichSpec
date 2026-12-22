@@ -8,3 +8,10 @@
   for = "/data/*"
   [headers.values]
     Cache-Control = "public, max-age=86400"
+
+# Gaia DR4: ESA'nın arşivi tarayıcı isteklerine (CORS) kapalı; sorgu parametreleri olduğu gibi aktarılır.
+[[redirects]]
+  from = "/gaia-tap"
+  to = "https://gea.esac.esa.int/tap-server/tap/sync"
+  status = 200
+  force = true

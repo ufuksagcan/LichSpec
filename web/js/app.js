@@ -8,10 +8,29 @@
 
   // Gökyüzü görüntüleri: HiPS (çok çözünürlüklü karo) — sunucudan akıtılır, siteye gömülmez.
   // Geniş bakışta Mellinger'in tüm gökyüzü fotoğrafı (Samanyolu gözle görüldüğü gibi); yakınlaştıkça
-  // DSS2 renkli plaka taramaları yavaşça üstüne biner. Seçenek yok: tek, gerçekçi bir görünüm.
+  // DSS2 renkli plaka taramaları yavaşça üstüne biner. DSS2 plakaları 1975–1998 arasında çekildi: sönük
+  // yıldızlar plakada yok, hızlı hareket edenler (Barnard Yıldızı) eski yerinde duruyor, Gaia ise onları
+  // bugünkü yerinde işaretliyor. Bu yüzden iyice yakınlaşınca daha yeni ve daha derin fotoğraflara geçilir:
+  // Pan-STARRS (2009–2015, gökyüzünün dörtte üçü), onun görmediği güneyde Samanyolu boyunca DECaPS2
+  // (2016–2019). İkisi de yoksa DSS2 kalır. Seçenek yok: tek, gerçekçi bir görünüm.
   const WIDE_HIPS = "https://alasky.cds.unistra.fr/MellingerRGB";
   const DETAIL_HIPS = "https://irsa.ipac.caltech.edu/data/hips/CDS/DSS2/color";
-  const DETAIL_FROM = 40, DETAIL_FULL = 12;   // görüş alanı (derece): DSS2 bu aralıkta belirir
+  const DETAIL_FROM = 36, DETAIL_FULL = 22;   // görüş alanı (derece): DSS2 bu aralıkta belirir
+  const PS1_HIPS = "https://alasky.cds.unistra.fr/Pan-STARRS/DR1/color-z-zg-g";
+  const DECAPS_HIPS = "https://alasky.cds.unistra.fr/DECaPS/DR2/CDS_P_DECaPS_DR2_color";
+  const MODERN_FROM = 1.6;                    // görüş alanı (derece): bundan yakında yeni fotoğraf
+  const PS1_SOUTH = -29.5;                    // Pan-STARRS'ın güney sınırı
+  // Pan-STARRS arka planı küçük parçalarda çıkarıyor: bu büyük ve parlak cisimlerin ışığı siliniyor ya da
+  // parçalanıyor, orada DSS2 daha doğru görünür (büyük galaksiler katalogdan: LichDeep.bigGalaxies).
+  // [ra, dec, yarıçap] derece
+  const PS1_SKIP = [
+    [83.8, -5.4, 0.9], [10.68, 41.27, 1.4], [56.75, 24.1, 1.2], [23.46, 30.66, 0.6],   // M42, M31, Ülker, M33
+    [270.92, -24.38, 0.7], [270.6, -23.0, 0.3], [274.7, -13.8, 0.4], [275.2, -16.2, 0.4],   // M8, M20, M16, M17
+    [85.3, -2.1, 0.8], [86.69, 0.08, 0.3], [97.98, 4.95, 0.8], [100.2, 9.9, 0.5],   // Alev ve At Başı, M78, Rozet, Koni
+    [314.5, 44.2, 1.8], [305.6, 40.3, 1.0], [60.2, 36.4, 1.2],                      // Kuzey Amerika, Sadr, Kaliforniya
+    [83.63, 22.01, 0.15],                                                           // Yengeç
+    [312.75, 30.7, 0.7], [314.1, 31.5, 0.7], [38.2, 61.5, 0.9], [42.8, 60.4, 0.9],  // Peçe (batı, doğu), Kalp, Ruh
+  ];
 
   let aladin, starCat, gaiaCat, footprintLayer, sky;
   let STARS = [];          // nesne dizisi
@@ -73,8 +92,32 @@
     }).catch((e) => console.error("Yıldız ayrıntıları yüklenemedi:", e));
   }
 
-  function addStarSources() {
-    starCat.addSources(STARS.map((s) => A.source(s.ra, s.dec, { star: s, name: D.title(s) })));
+  /**
+   * Aladin katalogdaki her kaynağı her karede izdüşürür, çizilmeyecek olanı da. Bu yüzden katalogda yalnız
+   * çizilebilecek yıldızlar tutulur: parlaklık sınırının üstündekiler ve yakın bakışta görünen alanın
+   * çevresindekiler. Sınır değişince ya da bakış alanın kenarına yaklaşınca liste yenilenir.
+   */
+  let starSet = null;   // { mag, ra, dec, r, sel }: katalogdaki yıldızların seçildiği alan
+  function refreshStars(force) {
+    if (!starCat || !STARS.length) return;
+    const [ra, dec] = aladin.getRaDec();
+    const f = aladin.getFov();
+    const view = 0.5 * Math.hypot(f[0], f[1]);                       // görünümün yarı köşegeni
+    const all = 1.5 * view + 10 > 120;                               // bütün gökyüzü
+    if (!force && starSet && starSet.mag === magLimit && starSet.sel === selected
+      && (all ? starSet.r >= 180 : angSep(ra, dec, starSet.ra, starSet.dec) + view <= starSet.r && starSet.r <= 3 * view + 24)) return;
+    const r = all ? 180 : 1.5 * view + 10;
+    starSet = { mag: magLimit, ra, dec, r, sel: selected };
+    const list = [];
+    for (const s of STARS) {
+      if (s !== selected) {
+        if ((s.v ?? s.g ?? 6.5) > magLimit) continue;
+        if (!all && (Math.abs(s.dec - dec) > r || angSep(ra, dec, s.ra, s.dec) > r)) continue;
+      }
+      list.push(s._src || (s._src = A.source(s.ra, s.dec, { star: s, name: D.title(s) })));
+    }
+    starCat.removeAll();
+    starCat.addSources(list);
   }
 
   async function loadConstellations() {
@@ -117,6 +160,50 @@
   /** Aladin seçili ya da üstüne gelinen kaynağı ayrıca, kayıtlı konumunda çizer: eskimiş konumda çizme. */
   const stale = (source) => (source.isHovered || source.isSelected) && !onScreen(source);
 
+  /**
+   * Yıldız ışıltısı: ortası beyaza yakın parlak bir çekirdek, çevresinde yıldızın renginde sönen bir hale.
+   * Her renk ve boy bir kez çizilip saklanır; karede yalnız kopyalanır (her yıldız için iki daire
+   * doldurmaktan ucuz). Çekirdeği küçük olduğu için altındaki fotoğraf görünmeye devam eder.
+   */
+  const glows = new Map();
+  function drawGlow(ctx, x, y, r, col) {
+    const q = Math.max(4, Math.round(r * 4));                        // çeyrek piksellik basamaklar
+    const key = q + col;
+    let g = glows.get(key);
+    if (!g) {
+      if (glows.size > 1500) glows.clear();
+      const R0 = q / 4, half = Math.ceil(R0 * 2.7) + 1, k = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+      let c = document.createElement("canvas");
+      c.width = c.height = Math.ceil(2 * half * k);
+      const x2 = c.getContext("2d");
+      x2.scale(k, k);
+      const disc = (rad, stops) => {
+        const gr = x2.createRadialGradient(half, half, 0, half, half, rad);
+        for (const [t, st] of stops) gr.addColorStop(t, st);
+        x2.fillStyle = gr;
+        x2.fillRect(0, 0, 2 * half, 2 * half);
+      };
+      const [cr, cg, cb] = rgb(col), a = (v) => `rgba(${cr},${cg},${cb},${v})`;
+      disc(R0 * 2.7, [[0, a(0.75)], [0.25, a(0.5)], [0.5, a(0.17)], [1, a(0)]]);
+      disc(R0 * 1.05, [[0, "rgba(255,255,255,1)"], [0.45, "rgba(255,255,255,0.95)"], [0.8, a(0.85)], [1, a(0)]]);
+      if (window.OffscreenCanvas) {                                   // hazır resim, tuvalden daha hızlı kopyalanır
+        const o = new OffscreenCanvas(c.width, c.height);
+        o.getContext("2d").drawImage(c, 0, 0);
+        c = o.transferToImageBitmap();
+      }
+      g = { c, half, k, side: c.width / k };
+      glows.set(key, g);
+    }
+    // tam piksele oturan resim ara değer hesaplanmadan kopyalanır
+    ctx.drawImage(g.c, Math.round((x - g.half) * g.k) / g.k, Math.round((y - g.half) * g.k) / g.k, g.side, g.side);
+  }
+  function rgb(col) {
+    const h = /^#([0-9a-f]{6})$/i.exec(col);
+    if (h) { const n = parseInt(h[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+    const m = String(col).match(/\d+(\.\d+)?/g);
+    return m && m.length >= 3 ? m.slice(0, 3).map(Number) : [255, 255, 255];
+  }
+
   function drawStar(source, ctx) {
     const s = source.data.star;
     const mag = s.v ?? s.g ?? 6.5;   // Gaia'dan gelenlerde V yok, G var
@@ -131,14 +218,7 @@
       ctx.stroke();
     }
     const col = s._color || (s._color = s.bv != null ? D.bvColor(s.bv) : "#ffffff");
-    ctx.beginPath();
-    ctx.arc(source.x, source.y, r + 2.2, 0, 2 * Math.PI);
-    ctx.fillStyle = "rgba(0,0,0,0.35)";
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(source.x, source.y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = col;
-    ctx.fill();
+    drawGlow(ctx, source.x, source.y, r, col);
     if (s.name && ((s.v ?? 9) < nameLimit || s === selected) && !s._nolabel) {
       ctx.font = "12px system-ui, sans-serif";
       ctx.fillStyle = "rgba(232,234,246,0.85)";
@@ -189,6 +269,18 @@
     } catch (_) { /* başka bir Aladin sürümü */ }
   }
 
+  /**
+   * Aladin çizim yüzeyini kenar yumuşatmayla (MSAA) açıyor. Ekranı kaplayan bir fotoğrafta yumuşatılacak
+   * kenar yok, ama her piksel dört kez işleniyor. Yalnız Aladin kurulurken kapatılır.
+   */
+  function withoutAntialias(build) {
+    const proto = HTMLCanvasElement.prototype, get = proto.getContext;
+    proto.getContext = function (type, o) {
+      return get.call(this, type, type === "webgl2" ? { antialias: false, powerPreference: "high-performance", ...o } : o);
+    };
+    try { return build(); } finally { proto.getContext = get; }
+  }
+
   async function initSky() {
     await A.init;
     // Açılışta gözlemcinin yerinden güneye, ufkun 35° üstüne bakılır.
@@ -197,7 +289,7 @@
     const box = $("#aladin");
     const long0 = box.clientHeight > box.clientWidth ? 80 : 90;   // uzun kenar boyunca; dik telefonda dikey
     const fov0 = boxFov(long0);
-    aladin = A.aladin("#aladin", {
+    aladin = withoutAntialias(() => A.aladin("#aladin", {
       survey: WIDE_HIPS,
       fov: fov0,
       target: `${start.ra.toFixed(4)} ${start.dec >= 0 ? "+" : ""}${start.dec.toFixed(4)}`,
@@ -220,7 +312,7 @@
       showZoomControl: false,             // yakınlaşma tekerlek ve iki parmakla; görüş alanı durum satırında
       showFov: false,
       backgroundColor: "rgb(5, 7, 16)",   // karo gelmeyen yer gri değil, gece karası
-    });
+    }));
     aladin.setFoVRange(0.002, boxFov(MAX_FOV));
     updateMagLimit(long0);
     guardPolygons();
@@ -248,7 +340,7 @@
 
     starCat = A.catalog({ name: "LichSpec parlak yıldızlar", shape: drawStar, sourceSize: 14, color: "#ffffff", onClick: null });
     aladin.addCatalog(starCat);
-    if (STARS.length) addStarSources();
+    refreshStars(true);
 
     footprintLayer = A.graphicOverlay({ color: "#19c9d4", lineWidth: 2, name: "Yüklenen fotoğraf" });
     aladin.addOverlay(footprintLayer);
@@ -279,7 +371,7 @@
     sky.addLayer(LichDeep.layer);                 // galaksiler, bulutsular, kümeler, kara delikler, pulsarlar
     moveAladinLogo();
 
-    aladin.on("positionChanged", () => scheduleGaia());
+    aladin.on("positionChanged", () => { refreshStars(); updateModern(); scheduleGaia(); });
     aladin.on("zoomChanged", () => { updateImagery(); scheduleGaia(); });
     updateImagery();
     updatePlace();
@@ -288,7 +380,13 @@
   }
 
   /** Durum satırı: ufuk açıkken nereye baktığın, kapalıyken gök koordinatı. */
+  let statusAt = 0, statusTimer = 0;
   function updateStatus(v) {
+    // sürüklerken her karede yazıyı yenilemek sayfayı yeniden dizdiriyor: saniyede en çok 8 kez, sonuncusu mutlaka
+    clearTimeout(statusTimer);
+    const wait = statusAt + 125 - performance.now();
+    if (wait > 0) { statusTimer = setTimeout(updateStatusNow, wait + 5); return; }
+    statusAt = performance.now();
     const fovTxt = v.fov >= 1 ? D.fmt(v.fov, v.fov >= 10 ? 0 : 1) + "°" : D.fmt(v.fov * 60, 1) + "′";
     const alt = D.fmt(Math.abs(v.alt), 0);
     $("#sky-status").textContent = sky && sky.horizon
@@ -297,7 +395,7 @@
       : `RA ${D.fmt(v.ra, 2)}°  Dec ${D.fmt(v.dec, 2)}° · ${L("görüş alanı", "field of view")} ${fovTxt}`;
     if (!catalogDone) $("#sky-status").textContent += starsNote();
   }
-  function updateStatusNow() { if (sky) updateStatus(sky.view()); }
+  function updateStatusNow() { if (sky) { statusAt = 0; updateStatus(sky.view()); } }
   const cap = (t) => t.charAt(0).toLocaleUpperCase(locale) + t.slice(1);
 
   function updatePlace() {
@@ -319,6 +417,8 @@
   function updateImagery() {
     const fov = aladin.getFov()[0];
     updateMagLimit(longFov());
+    refreshStars();
+    updateModern();
     if (wideFailed) return;   // taban zaten DSS2
     const op = fov >= DETAIL_FROM ? 0 : fov <= DETAIL_FULL ? 1 : (DETAIL_FROM - fov) / (DETAIL_FROM - DETAIL_FULL);
     if (op > 0 && !detailOn) { aladin.setOverlayImageLayer(DETAIL_HIPS, "detail"); detailOn = true; }
@@ -327,6 +427,57 @@
       const l = aladin.getOverlayImageLayer("detail");
       if (l && l.setOpacity) l.setOpacity(op);
     }
+  }
+
+  /** Bakılan yerde DSS2'den yeni hangi fotoğraf var: "ps1", "decaps" ya da null. */
+  function modernSurvey(ra, dec, fov) {
+    if (dec - fov / 2 > PS1_SOUTH) {
+      const old = PS1_SKIP.some(([a, d, r]) => angSep(ra, dec, a, d) < r)
+        || LichDeep.bigGalaxies().some((o) => angSep(ra, dec, o.ra, o.de) < o.a / 120 + fov / 2);
+      return old ? null : "ps1";
+    }
+    // Galaksi düzleminden uzaklık (kuzey galaktik kutbu: 192,86°, +27,13°)
+    return Math.abs(90 - angSep(ra, dec, 192.8595, 27.1283)) < 10 ? "decaps" : null;
+  }
+
+  /** İyice yakınlaşınca yeni fotoğraf katmanı; geniş bakışta karoları hiç indirilmez. */
+  let modernOn = null, modernFade = 0;
+  const modernOk = {};      // katman -> erişilebiliyor mu (ilk gerekince bir kez sorulur)
+  function updateModern() {
+    const fov = longFov();
+    let want = null;
+    if (fov < MODERN_FROM) { const [ra, dec] = aladin.getRaDec(); want = modernSurvey(ra, dec, fov); }
+    if (want && modernOk[want] !== true) {
+      if (modernOk[want] === undefined) {
+        const key = want;
+        modernOk[key] = null;
+        reachable((key === "ps1" ? PS1_HIPS : DECAPS_HIPS) + "/properties", 8000).then((ok) => { modernOk[key] = ok; if (ok) updateModern(); });
+      }
+      want = null;
+    }
+    if (want !== modernOn) {
+      if (modernOn) aladin.removeImageLayer("modern");
+      // DECaPS2 yalnız PNG (kapsamadığı yer saydam: altta DSS2 görünür)
+      if (want) aladin.setOverlayImageLayer(A.imageHiPS(want === "ps1" ? PS1_HIPS : DECAPS_HIPS, { imgFormat: want === "ps1" ? "jpeg" : "png" }), "modern");
+      modernOn = want;
+      cancelAnimationFrame(modernFade);
+      if (want) fadeModern();
+    }
+  }
+  /**
+   * Yeni katman önce saydam durur (ilk karoları insin), sonra yarım saniyede belirir. Yakınlaşmaya bağlı uzun
+   * bir geçiş yok: tam örtünce Aladin alttaki fotoğrafları hiç çizmez, geçiş boyunca hepsini çizer.
+   */
+  function fadeModern() {
+    const l = aladin.getOverlayImageLayer("modern"), t0 = performance.now();
+    if (!l || !l.setOpacity) return;
+    l.setOpacity(0.01);
+    const step = () => {
+      const t = Math.max(0, Math.min(1, (performance.now() - t0 - 900) / 500));
+      if (t > 0) l.setOpacity(t);
+      if (t < 1) modernFade = requestAnimationFrame(step);
+    };
+    modernFade = requestAnimationFrame(step);
   }
 
   /** Aladin Lite logosu gökyüzünün köşesinden kaynak notunun yanına taşınır (bağlantısıyla birlikte). */
@@ -378,12 +529,7 @@
     const g = source.data.gaia;
     const m = g.phot_g_mean_mag ?? 18;
     const r = Math.max(1.1, Math.min(5, 4.6 - 0.22 * (m - 8)));
-    ctx.beginPath();
-    ctx.arc(source.x, source.y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = g._c || (g._c = g.bp_rp != null ? D.bvColor(0.85 * g.bp_rp - 0.05) : "#cfe3ff");
-    ctx.globalAlpha = 0.9;
-    ctx.fill();
-    ctx.globalAlpha = 1;
+    drawGlow(ctx, source.x, source.y, r, g._c || (g._c = g.bp_rp != null ? D.bvColor(0.85 * g.bp_rp - 0.05) : "#cfe3ff"));
   }
 
   function drawGaiaHips(source, ctx) {
@@ -396,12 +542,7 @@
     }
     const m = isFinite(source._g) ? source._g : 18;
     const r = Math.max(1.1, Math.min(5, 4.6 - 0.22 * (m - 8)));
-    ctx.beginPath();
-    ctx.arc(source.x, source.y, r, 0, 2 * Math.PI);
-    ctx.fillStyle = source._c;
-    ctx.globalAlpha = 0.9;
-    ctx.fill();
-    ctx.globalAlpha = 1;
+    drawGlow(ctx, source.x, source.y, r, source._c);
   }
 
   function updateGaiaHips() {
@@ -679,6 +820,11 @@
     "These lines are the typical signatures expected from the spectral class; they were not measured in this star's spectrum.")}</p>` : ""}
       </div>
 
+      ${s.gaia ? `<div class="section">
+        <h3>${L("Gaia DR4 canlı", "Gaia DR4 live")} <span class="tag phob">${L("arşiv", "archive")}</span></h3>
+        <div id="gaia4-box"></div>
+      </div>` : ""}
+
       ${s._origin === "gaia" ? "" : `<div class="section">
         <h3>${L("Gaia DR3 canlı", "Gaia DR3 live")} <span class="tag phob">${L("arşiv", "archive")}</span></h3>
         <div id="gaia-live"><button class="btn" id="btn-gaia" type="button">${L("Gaia DR3'ten güncel veriyi getir", "Fetch the latest data from Gaia DR3")}</button></div>
@@ -686,6 +832,7 @@
     `;
     if ($("#btn-gaia")) $("#btn-gaia").onclick = () => loadGaia(s.ra, s.dec, 30, $("#gaia-live"), s);
     poltergeistBox($("#pg-box"), s);
+    gaia4Box($("#gaia4-box"), s);
     draugrChat($("#draugr-chat"), s, d);
     body.dataset.gaia = s._origin === "gaia" ? String(s.gaia) : "";
     if (pending) body.insertAdjacentHTML("afterbegin", `<p class="note" id="gaia-detail-status">${L("Gaia DR3'ten bu yıldızın tüm ölçümleri getiriliyor…", "Fetching all of this star's measurements from Gaia DR3…")}</p>`);
@@ -736,6 +883,190 @@
       const b = $("#pg-retry");
       if (b) b.onclick = () => poltergeistBox(box, s);
     });
+  }
+
+  // -------------------------------------------------------------- Gaia DR4
+  const VARI_TR = { SOLAR_LIKE: "Güneş benzeri değişen", ECL: "örten çift", RR: "RR Lyrae", CEP: "Sefeid", LPV: "uzun dönemli değişen", AGN: "etkin galaksi çekirdeği", YSO: "genç yıldız" };
+  // DataLink ürünleri: her gözlem anının ölçümleri ve tayflar. Dosya ESA'dan doğrudan iner (site aracı değil).
+  const DR4_FILES = [
+    ["EPOCH_PHOTOMETRY", "has_epoch_photometry", "Işık eğrisi", "Light curve"],
+    ["EPOCH_PHOTOMETRY_CCD", "has_epoch_photometry", "Işık eğrisi (CCD CCD)", "Light curve (per CCD)"],
+    ["EPOCH_ASTROMETRY", "has_epoch_astrometry", "Her geçişin konumu", "Position at every transit"],
+    ["EPOCH_IMAGE", "has_epoch_image", "Her geçişin görüntüsü", "Image at every transit"],
+    ["EPOCH_SPECTRUM_XP", "has_epoch_xp", "Her geçişin BP/RP tayfı", "BP/RP spectrum at every transit"],
+    ["EPOCH_SPECTRUM_XP_CROWDING", "has_epoch_xp", "BP/RP komşu ışığı", "BP/RP crowding"],
+    ["EPOCH_SPECTRUM_RVS", "has_epoch_rvs", "Her geçişin RVS tayfı", "RVS spectrum at every transit"],
+    ["EPOCH_PARAMETERS_RVS_SINGLE", "has_epoch_rv", "Her geçişin dikine hızı", "Radial velocity at every transit"],
+    ["EPOCH_FLAGS_NSS", "non_single_star", "Çift yıldız çözümünün ölçüm bayrakları", "Flags of the non-single-star solution"],
+    ["MEAN_SPECTRUM_XP", "has_xp", "Ortalama BP/RP tayfı", "Mean BP/RP spectrum"],
+    ["MEAN_SPECTRUM_RVS", "has_rvs", "Ortalama RVS tayfı", "Mean RVS spectrum"],
+    ["MCMC_GSP_PHOT", "has_mcmc_gspphot", "GSP-Phot olasılık örnekleri", "GSP-Phot posterior samples"],
+    ["RESIDUAL_IMAGE", "has_residual_image", "Artık görüntü (FITS)", "Residual image (FITS)", "fits"],
+  ];
+
+  const dr4FileLinks = (files, id) => files.map(([t, , tr, en, fmt]) =>
+    `<a href="https://gea.esac.esa.int/data-server/data?ID=Gaia+DR4+${encodeURIComponent(id)}&RETRIEVAL_TYPE=${t}&FORMAT=${fmt || "csv"}" target="_blank" rel="noopener">${L(tr, en)}</a>`).join(" · ");
+
+  /**
+   * Kartın DR4 bölümü. Hiçbir parça öbürünü beklemez: GAVO'nun kısa satırı, ESA'nın ana satırı, tablo bayrakları ve
+   * element bollukları aynı anda sorulur, her biri geldiği anda yerine yazılır. DR3 kimliği DR4'te de aynı
+   * yıldızsa (çoğunda öyle) eşleme tablosu hiç sorulmaz.
+   */
+  async function gaia4Box(box, s) {
+    if (!box || !window.LichGaia4) return;
+    const G4 = window.LichGaia4;
+    box.innerHTML = `<dl class="facts" id="g4-sum"></dl><div id="g4-chem"></div><div id="g4-more"></div>
+      <p class="note" id="g4-state">${L("Gaia DR4 soruluyor…", "Asking Gaia DR4…")}</p>`;
+    const el = (id) => box.querySelector(id);
+    const root = el("#g4-sum");
+    const current = () => root.isConnected;          // "Yeniden dene" bölümü baştan kurar; eski sorgular ona yazmasın
+    const guess = String(s.gaia);
+    let id = null, lite = null, src = null, plx = null, flags = {};
+
+    const summary = () => {
+      const g = { ...lite, ...src, ...(plx || {}) };
+      const rows = [];
+      const f = (k, v, from) => rows.push(`<dt>${k}</dt><dd>${v}${from ? `<span class="src">${esc(from)}</span>` : ""}</dd>`);
+      const pm = (v, e, nd) => D.fmt(+v, nd) + (e != null ? ` ± ${D.fmt(+e, nd)}` : "");
+      f(L("Kaynak", "Source"), `Gaia DR4 ${esc(id)}`, src ? "" : "GAVO");
+      if (g.phot_g_mean_mag) f(L("G kadir", "G magnitude"), D.fmt(+g.phot_g_mean_mag, 3));
+      if (g.bp_rp) f("BP−RP", D.fmt(+g.bp_rp, 3));
+      if (g.parallax) f(L("Paralaks", "Parallax"), `${pm(g.parallax, g.parallax_error, 3)} mas${g.unreliable_astrometry === "true" ? L(" (güvenilmez)", " (unreliable)") : ""}`, plx && src.astrometry_origin);
+      if (g.pmra && g.pmdec) f(L("Öz hareket", "Proper motion"), `${D.fmt(Math.hypot(+g.pmra, +g.pmdec), 2)} ${L("mas/yıl", "mas/yr")}`);
+      if (g.radial_velocity) f(L("Dikine hız", "Radial velocity"), `${pm(g.radial_velocity, g.radial_velocity_error, 2)} km/s`);
+      if (g.teff) f(L("Sıcaklık", "Temperature"), `${D.fmtInt(+g.teff)} K`, g.ap_origin);
+      if (g.logg) f("log g", D.fmt(+g.logg, 2), g.ap_origin);
+      if (g.mh) f("[M/H]", D.fmt(+g.mh, 2), g.ap_origin);
+      if (g.vbroad) f(L("Çizgi genişlemesi", "Line broadening"), `${D.fmt(+g.vbroad, 1)} km/s`);
+      if (g.ruwe) f("RUWE", D.fmt(+g.ruwe, 2));
+      if (g.phot_variable_flag === "VARIABLE") {
+        const c = g.phot_variable_best_class;
+        f(L("Değişkenlik", "Variability"), c ? esc(L(VARI_TR[c] || c, c)) : L("değişen", "variable"));
+      }
+      if (+flags.non_single_star > 0 || /^nss_/.test(g.astrometry_origin || "")) f(L("Çift yıldız", "Double star"), L("DR4'te çift yıldız çözümü var", "DR4 has a non-single-star solution"));
+      root.innerHTML = rows.join("");
+    };
+    /** Bayraklar gelmeden: olabilecek bütün dosyalar. Gelince: yıldızın gerçekten bulunduğu dosyalar ve tablolar. */
+    const files = (list, note) => list.length ? `<p class="note">${note}<br>${dr4FileLinks(list, id)}</p>` : "";
+    const allFiles = () => files(DR4_FILES, L("Ölçüm dosyaları, doğrudan ESA'dan (her yıldızda hepsi olmaz):", "Measurement files, straight from ESA (not every star has all of them):"));
+
+    const showLite = (g) => {
+      if (!current() || !g || src) return;
+      lite = g; id = g.source_id;
+      summary();
+      if (!el("#g4-more").innerHTML) el("#g4-more").innerHTML = allFiles();
+    };
+    const showSrc = (g) => {
+      if (!current()) return;
+      src = g; id = g.source_id;
+      summary();
+      // Çift yıldızlarda gaia_source paralaksı boş bırakıp değeri veren çift yıldız tablosunu yazıyor
+      if (!g.parallax && /^nss_[a-z_]+$/.test(g.astrometry_origin || "")) {
+        G4.table(g.astrometry_origin, id).then((r) => {
+          if (!current() || !r[0] || !r[0].parallax) return;
+          plx = { parallax: r[0].parallax, parallax_error: r[0].parallax_error };
+          summary();
+        }).catch(() => { /* tablo listeden de açılabilir */ });
+      }
+    };
+    const showTables = (fl, list) => {
+      if (!current()) return;
+      flags = fl;
+      summary();
+      const known = list.filter((t) => G4.has(t[0], fl) === true);
+      const maybe = list.filter((t) => G4.has(t[0], fl) === null);
+      const item = (t) => `<details class="g4-t" data-t="${esc(t[0])}"><summary>${esc(t[0])} <span class="src">${t[2]} ${L("sütun", "columns")}</span></summary>
+        <p class="note" lang="en">${esc(t[3])}</p><div class="g4-r"></div></details>`;
+      el("#g4-more").innerHTML = `${files(DR4_FILES.filter(([, k]) => fl[k] && fl[k] !== "false" && fl[k] !== "0"),
+        L("Her gözlem anının ölçümleri ve tayflar, ESA'dan dosya olarak:", "Measurements at every observation and spectra, as files from ESA:"))}
+        <details><summary>${L(`Bu yıldızın kesin bulunduğu DR4 tabloları (${known.length})`, `DR4 tables this star is in (${known.length})`)}</summary>${known.map(item).join("")}</details>
+        <details><summary>${L(`Öbür DR4 tabloları (${maybe.length}): açınca sorulur`, `Other DR4 tables (${maybe.length}): asked when opened`)}</summary>${maybe.map(item).join("")}</details>`;
+      const at = id;
+      box.querySelectorAll("details.g4-t").forEach((d) => d.addEventListener("toggle", () => { if (d.open && !d.dataset.ok) gaia4Table(d, at); }));
+    };
+
+    const listP = G4.index();
+    listP.catch(() => { /* render() içinde ele alınır */ });
+    let fail = null;
+    const failed = (e) => { if (!fail || fail.code === "NO_ROUTE") fail = e; };
+    /** Bir kimliğin üç ESA sorgusu birden. Kimlik doğrulanana dek hiçbiri karta yazılmaz. */
+    const ask = (x) => {
+      const q = { src: G4.table("gaia_source", x), flags: G4.table("all_source_flags", x), chem: G4.table("ap_chem", x) };
+      Object.values(q).forEach((p) => p.catch(() => { /* render() içinde ele alınır */ }));
+      return q;
+    };
+    /** Kimliği doğrulanmış yıldızın parçaları: her biri geldiği anda yazılır. */
+    const render = (x, q) => {
+      id = x;
+      return Promise.all([
+        q.src.then((r) => { if (r[0]) showSrc(r[0]); }).catch(failed),
+        Promise.all([q.flags, listP]).then(([f, list]) => showTables(f[0] || {}, list)).catch(failed),
+        q.chem.then((r) => { if (current()) gaia4Chem(el("#g4-chem"), r); }).catch(failed),
+      ]);
+    };
+
+    const q = ask(guess);
+    const liteP = G4.lite(s).then((g) => { showLite(g); return g ? g.source_id : null; }).catch(() => null);
+    let srcErr = null;
+    const srcP = q.src.then((r) => (r[0] && G4.matches(s, r[0]) ? guess : null)).catch((e) => { srcErr = e; return null; });
+    // DR4 kimliğini GAVO ya da ESA'dan hangisi önce doğrularsa
+    const found = await new Promise((ok) => {
+      liteP.then((v) => v && ok(v));
+      srcP.then((v) => v && ok(v));
+      Promise.all([liteP, srcP]).then(() => ok(null));
+    });
+    if (!current()) return;
+    if (found) await render(found, found === guess ? q : ask(found));
+    else if (srcErr) failed(srcErr);               // kimlik sınanamadı; eşleme tablosu da aynı arşivde
+    else {
+      try {
+        const real = await G4.resolve(guess);
+        if (!current()) return;
+        if (!real) {
+          el("#g4-state").textContent = L("Bu yıldızın DR4'te güvenilir bir eşleşmesi yok.", "This star has no reliable match in DR4.");
+          return;
+        }
+        await render(real, real === guess ? q : ask(real));
+      } catch (e) { failed(e); }
+    }
+    if (!current()) return;
+    const state = el("#g4-state");
+    if (!fail) { state.remove(); return; }
+    if (id && !el("#g4-more").innerHTML) el("#g4-more").innerHTML = allFiles();
+    if (fail.code === "NO_ROUTE") {
+      state.innerHTML = id
+        ? L("Bu, DR4'ün kısa tablosu. Element bollukları ve bütün DR4 tabloları, site kendi sunucusuyla ya da Netlify'da açılınca görünür.", "This is the short DR4 table. The element abundances and all DR4 tables appear when the site runs with its own server or on Netlify.")
+        : L("ESA, DR4 arşivinin doğrudan tarayıcıdan okunmasına izin vermiyor; GAVO'nun kısa DR4 tablosunda da bu yıldız kesin olarak eşleştirilemedi ya da tabloya ulaşılamadı. Bölümün tamamı, site kendi sunucusuyla (<code>python server/app.py</code>) ya da Netlify'da açılınca çalışır. Kartın geri kalanı Gaia DR3'ten geliyor.",
+          "ESA does not let browsers read the DR4 archive directly, and this star could not be matched with certainty in GAVO's short DR4 table, or the table could not be reached. The full section works when the site runs with its own server (<code>python server/app.py</code>) or on Netlify. The rest of the card comes from Gaia DR3.");
+      return;
+    }
+    state.innerHTML = `${id ? L("ESA'dan bazı DR4 bilgileri alınamadı: ", "Some DR4 data could not be read from ESA: ") : L("Gaia DR4 şu an alınamadı: ", "Gaia DR4 could not be read right now: ")}${esc(fail.message || fail)}
+      <button class="btn" type="button" id="g4-retry" style="margin-left:6px">${L("Yeniden dene", "Try again")}</button>`;
+    el("#g4-retry").onclick = () => gaia4Box(box, s);
+  }
+
+  /** DR4'ün RVS tayfından ölçtüğü element bollukları (DR3'te kartta 6 taneydi, DR4 tablosunda 21). */
+  function gaia4Chem(el, rows) {
+    const ab = rows.length ? window.LichGaia4.abundances(rows[0]) : [];
+    if (!ab.length) return;
+    el.innerHTML = `<dl class="facts" style="margin-top:10px">${ab.map((a) => `<dt>${esc(a.el)}</dt><dd>${D.fmt(a.v, 2)}${isFinite(a.lo) && isFinite(a.hi)
+      ? ` <span class="pm">(${D.fmt(a.lo, 2)} … ${D.fmt(a.hi, 2)})</span>` : ""}<span class="src">${a.cal ? L("DR4 RVS, kalibre", "DR4 RVS, calibrated") : "DR4 RVS"}</span></dd>`).join("")}</dl>`;
+  }
+
+  /** Bir DR4 tablosunu aç: yıldızın o tablodaki bütün dolu sütunları. */
+  async function gaia4Table(det, id) {
+    const out = det.querySelector(".g4-r");
+    det.dataset.ok = "1";
+    out.innerHTML = `<p class="note">${L("Soruluyor…", "Asking…")}</p>`;
+    try {
+      const rows = await window.LichGaia4.table(det.dataset.t, id);
+      out.innerHTML = rows.length ? rows.map((r, i) => `${rows.length > 1 ? `<p class="note">${i + 1}/${rows.length}</p>` : ""}
+        <dl class="facts g4-all">${Object.entries(r).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`).join("")
+        : `<p class="note">${L("Bu yıldız bu tabloda yok.", "This star is not in this table.")}</p>`;
+    } catch (e) {
+      delete det.dataset.ok;
+      out.innerHTML = `<p class="note">${L("Alınamadı: ", "Could not be read: ")}${esc(e.message || e)}. ${L("Kapatıp yeniden aç.", "Close and open it again.")}</p>`;
+    }
   }
 
   /** Tahmin tablosu, element oranları ve küçük tayf çizimi. */
@@ -938,7 +1269,11 @@
   const NARRATION = `${L("Anlatım", "Narration")} <span class="tag draugr">${L("Draugr · şablon", "Draugr · template")}</span>`;
   function revealCard(moved) {
     $("#panel").scrollTop = 0;
-    if (moved && scrollY > 0 && getComputedStyle($(".layout")).flexDirection === "column") window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!moved || scrollY <= 0 || getComputedStyle($(".layout")).flexDirection !== "column") return;
+    const from = scrollY;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    // Yavaş telefonda gökyüzü çizilirken yumuşak kaydırma saniyelerce başlamayabiliyor: yerinden oynamadıysa doğrudan git
+    setTimeout(() => { if (scrollY === from) window.scrollTo({ top: 0, behavior: "instant" }); }, 500);
   }
 
   // -------------------------------------------------------------- derin gök kartı
@@ -1251,6 +1586,7 @@
   function select(s) {
     selected = s;
     if (s && LichDeep.selected) { LichDeep.select(null); if (sky) sky.redraw(); }
+    refreshStars();
     try { aladin.view.requestRedraw(); } catch (_) { /* bir sonraki karede çizilir */ }
   }
 
@@ -1968,7 +2304,7 @@
     catalogReady = aladinSettled.then(() => { catalogStarted = true; return loadCatalog((kb) => { catalogKB = kb; }); }).then(() => {
       catalogDone = true;
       initSearch();
-      if (starCat) { addStarSources(); if (sky) sky.redraw(); }
+      if (starCat) { refreshStars(true); if (sky) sky.redraw(); }
       updateStatusNow();
     }, (e) => {
       catalogError = bootErrorText(e);
@@ -2033,7 +2369,7 @@
       search: (q) => searchIndex(LichSearch.build(searchItems()), q, 10).map((r) => (r.item.kind === "con" ? r.item.abbr : r.item.kind === "deep" ? LichDeep.title(r.item.obj) : D.title(r.item.star))),
       deep: LichDeep, showDeep,
       get gaiaMode() { return gaiaMode; },
-      get imagery() { return { wide: wideFailed ? "DSS2 (Mellinger unreachable)" : "Mellinger", detail: detailOn }; },
+      get imagery() { return { wide: wideFailed ? "DSS2 (Mellinger unreachable)" : "Mellinger", detail: detailOn, modern: modernOn }; },
       get lastSolve() { return lastSolve; },
     };
   }

@@ -295,6 +295,22 @@
 
   const MIN_R = { gal: 5, ocl: 6, gcl: 5.5, pn: 4, neb: 5.5, rfn: 5.5, snr: 6, drk: 5.5 };
 
+  const LABEL_FONT = "11px system-ui, sans-serif";
+
+  /** Yakın bakışta 13.000 cismin hepsine her karede bakmamak için: görünen alanın çevresindekiler (sıra korunur). */
+  let near = null;                 // { c, r, list, all }
+  function nearby(v) {
+    if (v.radius > 25) return ALL;
+    const c = v.c;
+    if (near && near.all === ALL && near.r <= 4 * v.radius + 12) {
+      const d = Math.acos(Math.max(-1, Math.min(1, c[0] * near.c[0] + c[1] * near.c[1] + c[2] * near.c[2]))) / R;
+      if (d + v.radius + 0.5 <= near.r) return near.list;
+    }
+    const r = 2 * v.radius + 5, cr = Math.cos(r * R);
+    near = { c: c.slice(), r, all: ALL, list: ALL.filter((o) => c[0] * o._u[0] + c[1] * o._u[1] + c[2] * o._u[2] >= cr) };
+    return near.list;
+  }
+
   /**
    * sky.js katmanı. v: { w, h, c (bakış merkezi birim vektörü), radius (merkezden köşeye açı, derece),
    * fov (uzun kenar açısı), project(ra, dec), altaz(ra, dec), horizon, groundAlpha }
@@ -311,11 +327,8 @@
     const boxes = [];
     let nLab = 0;
     ctx.save();
-    ctx.font = "11px system-ui, sans-serif";
-    ctx.textBaseline = "middle";
-    ctx.textAlign = "left";                                     // sky.js takımyıldız adlarını ortalıyor
     ctx.setLineDash([]);
-    ctx.lineJoin = "round";                                     // kalın yazı kenarı "M" harfinde sivri uç bırakmasın
+    ctx.lineJoin = "round";
 
     function drawOne(o) {
       const c = v.c, u = o._u;
@@ -344,7 +357,7 @@
       }
       // ad: önemli olanlar, birbirinin üstüne binmeden
       if ((o._s > labLim && o !== selected) || nLab >= maxLabels) return;
-      const t = o._label, tw = ctx.measureText(t).width;
+      const st = global.LichSky.textStamp(o._label, LABEL_FONT, `rgba(${COLOR[g]},0.95)`, "rgba(4, 6, 14, 0.8)"), tw = st.w;
       // küçük simgenin sağına; büyük cismin (halkası 30 pikselden büyük) adı ortasının hemen sağ üstüne
       const big = hr > 30, lx = p[0] + (big ? 10 : hr + 4), ly = p[1] - (big ? 14 : 0);
       const box = [lx - 2, ly - 7, lx + tw + 2, ly + 7];
@@ -352,19 +365,22 @@
       if (o !== selected && boxes.some((b) => b[0] < box[2] && box[0] < b[2] && b[1] < box[3] && box[1] < b[3])) return;
       boxes.push(box);
       nLab++;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgba(4, 6, 14, 0.8)";
-      ctx.strokeText(t, lx, ly);
-      ctx.fillStyle = `rgba(${COLOR[g]},0.95)`;
-      ctx.fillText(t, lx, ly);
+      global.LichSky.drawStamp(ctx, st, lx, ly, "left");
     }
 
     if (selected) drawOne(selected);                            // seçili cisim her zaman (adıyla)
-    for (const o of ALL) {
+    for (const o of nearby(v)) {
       if (o._s > lim || drawn.length >= maxDraw) break;
       if (o !== selected) drawOne(o);
     }
     ctx.restore();
+  }
+
+  /** Gökte 12 yay dakikasından büyük galaksiler. */
+  let bigGal = null;
+  function bigGalaxies() {
+    if (!ready) return [];
+    return bigGal || (bigGal = DSO.filter((o) => o._g === "gal" && o.a >= 12));
   }
 
   /** Ekran noktasındaki cisim (son karede çizilenlerden). */
@@ -794,7 +810,7 @@
 
   global.LichDeep = {
     load, onReady, get ready() { return ready; }, get count() { return { dso: DSO.length, compact: COMPACT.length }; },
-    layer, hit, searchItems, card, brief, shortKind, sources, drawIcon, legendIcon, title, label, derive, byId, inField, shortId, group, TYPE, KIND, COLOR, GROUP_NAME,
+    layer, hit, bigGalaxies, searchItems, card, brief, shortKind, sources, drawIcon, legendIcon, title, label, derive, byId, inField, shortId, group, TYPE, KIND, COLOR, GROUP_NAME,
     fmtLy, fmtYears, fmtMass, fmtAngle, fmtHorizon, sci, fmtSig, source, cite,
     /** "Bulunduğu yer" (Macellan Bulutları) seçili dilde. */
     hostName: (h) => (EN ? HOST_EN[h] || h : h),

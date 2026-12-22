@@ -28,6 +28,7 @@ import io
 import json
 import math
 import os
+import re
 import time
 import uuid
 import warnings
@@ -35,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 import requests
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -228,6 +229,24 @@ def api_gaia_cone():
         return jsonify({"ok": False, "error": f"Gaia arşivine ulaşılamadı: {e}"}), 502
     rows.sort(key=lambda d: d.get("sep_arcsec", 1e9))
     return jsonify({"ok": True, "sources": rows})
+
+
+GAIA_DR4_TAP = os.environ.get("GAIA_DR4_TAP", "https://gea.esac.esa.int/tap-server/tap/sync")
+
+
+@app.get("/gaia-tap")
+def gaia_tap():
+    """Gaia DR4 sorgularını arşive aktar (ESA tarayıcıya CORS izni vermiyor). Yalnızca gaiadr4 SELECT'leri."""
+    q = request.args.get("QUERY", "")
+    if not re.fullmatch(r"SELECT [^;]* FROM gaiadr4\.\w+ WHERE \w+ = \d+", q):
+        abort(400, "yalnızca tek kaynaklık gaiadr4 sorguları")
+    try:
+        r = requests.get(GAIA_DR4_TAP, params={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": q}, timeout=60)
+    except requests.RequestException as e:
+        return Response(f"Gaia arşivi: {e.__class__.__name__}", 504, mimetype="text/plain")
+    if r.status_code != 200:
+        return Response(f"Gaia arşivi: HTTP {r.status_code}", 503 if r.status_code >= 500 else r.status_code, mimetype="text/plain")
+    return Response(r.content, mimetype="text/csv")
 
 
 # --------------------------------------------------------------------------

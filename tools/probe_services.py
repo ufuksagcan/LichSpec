@@ -30,6 +30,14 @@ OTHER = {
     "alasky (Aladin image tiles)": "https://alasky.cds.unistra.fr/DSS/DSSColor/properties",
 }
 SID, SRA, SDEC = "604917354477128448", 132.8746, 11.7880   # a bright M67 giant with GSP-Spec abundances
+# Gaia DR4 (2 December 2026): which archives can a browser query directly?
+DR4_TAP = {
+    "ESA": "https://gea.esac.esa.int/tap-server/tap/sync",
+    "ARI Heidelberg": "https://gaia.ari.uni-heidelberg.de/tap/sync",
+    "AIP Potsdam": "https://gaia.aip.de/tap/sync",
+    "GAVO": "https://dc.g-vo.org/tap/sync",
+}
+VIZIER_TAP = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync"
 # (galactic l, b, radius the site allows there: web/js/data.js maxFieldRadius)
 FIELDS = [(75.0, 1.5, 0.14), (180.0, 18.0, 0.3), (215.7, 31.9, 0.42)]
 
@@ -85,7 +93,33 @@ def resolvers(host):
     return " | ".join(out)
 
 
+def tap_url(base, adql):
+    return base + "?" + urlencode({"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql})
+
+
+def probe_dr4():
+    print("== Gaia DR4 (one star from gaiadr4.all_source_flags)")
+    q = f"SELECT source_id, in_ap_chem FROM gaiadr4.all_source_flags WHERE source_id = {SID}"
+    for name, base in DR4_TAP.items():
+        r, dt, err = get(tap_url(base, q), 45)
+        if r is None:
+            print(f"- {name}: {err} ({dt:.1f}s)")
+        else:
+            print(f"- {name}: HTTP {r.status_code} {dt:.1f}s | {cors(r)} | DR4 {'ok' if r.ok and SID in r.text else 'no: ' + ' '.join(r.text.split())[:200]}")
+    # GAVO's short version of DR4 is the one browsers may read; the star card falls back to it
+    for q in ("SELECT column_name, unit FROM tap_schema.columns WHERE table_name = 'gaia.dr4lite'",
+              f"SELECT * FROM gaia.dr4lite WHERE source_id = {SID}",
+              "SELECT TOP 50 source_id, phot_g_mean_mag FROM gaia.dr4lite WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), "
+              f"CIRCLE('ICRS', {SRA}, {SDEC}, 0.0005))"):
+        r, dt, err = get(tap_url(DR4_TAP["GAVO"], q), 45)
+        print(f"- GAVO gaia.dr4lite: {err or f'HTTP {r.status_code} {dt:.1f}s | {cors(r)} | ' + ' '.join(r.text.split())[:3000]}")
+    r, dt, err = get(tap_url(VIZIER_TAP, "SELECT table_name, description FROM tap_schema.tables "
+                                         "WHERE description LIKE '%Gaia DR4%' OR table_name LIKE '%gaiadr4%'"), 45)
+    print(f"- VizieR DR4 tables: {err or f'HTTP {r.status_code} {dt:.1f}s | {cors(r)} | ' + r.text[:1500]}")
+
+
 def main():
+    probe_dr4()
     print("== VizieR mirrors (small Gaia DR3 cone)")
     working = []
     for name, base in MIRRORS.items():
