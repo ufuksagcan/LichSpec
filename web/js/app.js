@@ -1269,7 +1269,11 @@
   const NARRATION = `${L("Anlatım", "Narration")} <span class="tag draugr">${L("Draugr · şablon", "Draugr · template")}</span>`;
   function revealCard(moved) {
     $("#panel").scrollTop = 0;
-    if (moved && scrollY > 0 && getComputedStyle($(".layout")).flexDirection === "column") window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!moved || scrollY <= 0 || getComputedStyle($(".layout")).flexDirection !== "column") return;
+    const from = scrollY;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    // Yavaş telefonda gökyüzü çizilirken yumuşak kaydırma saniyelerce başlamayabiliyor: yerinden oynamadıysa doğrudan git
+    setTimeout(() => { if (scrollY === from) window.scrollTo({ top: 0, behavior: "instant" }); }, 500);
   }
 
   // -------------------------------------------------------------- derin gök kartı
