@@ -105,7 +105,9 @@ def probe_dr4():
         if r is None:
             print(f"- {name}: {err} ({dt:.1f}s)")
         else:
-            print(f"- {name}: HTTP {r.status_code} {dt:.1f}s | {cors(r)} | DR4 {'ok' if SID in r.text else 'no: ' + ' '.join(r.text.split())[:200]}")
+            print(f"- {name}: HTTP {r.status_code} {dt:.1f}s | {cors(r)} | DR4 {'ok' if r.ok and SID in r.text else 'no: ' + ' '.join(r.text.split())[:200]}")
+    r, dt, err = get(tap_url(DR4_TAP["GAVO"], "SELECT table_name FROM tap_schema.tables WHERE table_name LIKE '%dr4%'"), 45)
+    print(f"- GAVO DR4 tables: {err or f'HTTP {r.status_code} {dt:.1f}s | ' + ' '.join(r.text.split())[:600]}")
     r, dt, err = get(tap_url(VIZIER_TAP, "SELECT table_name, description FROM tap_schema.tables "
                                          "WHERE description LIKE '%Gaia DR4%' OR table_name LIKE '%gaiadr4%'"), 45)
     print(f"- VizieR DR4 tables: {err or f'HTTP {r.status_code} {dt:.1f}s | {cors(r)} | ' + r.text[:1500]}")

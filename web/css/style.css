@@ -352,6 +352,12 @@ dialog.upload::backdrop { background: #05060cb3; }
 .pg-el b { font-weight: 600; color: #ffd0e3; }
 .pg-el i { font-style: normal; color: var(--muted); }
 .dim { opacity: 0.55; }
+#gaia4-box details { margin-top: 8px; }
+#gaia4-box details details { margin: 6px 0 0 10px; }
+#gaia4-box summary { cursor: pointer; overflow-wrap: anywhere; }
+#gaia4-box .src { color: var(--muted); font-size: 11px; }
+dl.g4-all { font-size: 12px; }
+dl.g4-all dt, dl.g4-all dd { overflow-wrap: anywhere; min-width: 0; }
 .note.warn { color: #ffcf8a; }
 .pg-wait::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ff4f9a; margin-right: 6px; animation: pgblink 1s infinite alternate; }
 @keyframes pgblink { from { opacity: 0.25; } to { opacity: 1; } }
