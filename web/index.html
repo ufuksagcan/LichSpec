@@ -24,6 +24,7 @@
         <label class="toggle"><input id="toggle-lines" type="checkbox" checked> <span data-i18n="lines">Takımyıldızlar</span></label>
         <label class="toggle"><input id="toggle-stars" type="checkbox" checked> <span data-i18n="stars">Yıldızlar</span></label>
         <label class="toggle" title="Galaksiler, bulutsular, yıldız kümeleri, pulsarlar ve kara delikler" data-i18n-attr="title:deep.title"><input id="toggle-deep" type="checkbox" checked> <span data-i18n="deep">Derin gök</span></label>
+        <label class="toggle" title="Haritada gezerken Phobetor yakınlaştığın yerleri kendiliğinden tarar" data-i18n-attr="title:live.title"><input id="toggle-live" type="checkbox"> <span data-i18n="live">Phobetor</span></label>
         <button id="btn-lang" class="lang-btn" type="button"></button>
       </div>
       <button id="btn-upload" class="btn primary" type="button" aria-label="Fotoğraf yükle" data-i18n-attr="aria-label:upload">
@@ -42,6 +43,7 @@
       </div>
       <div id="sky-status" class="sky-status" data-i18n="status.loading">Gökyüzü yükleniyor…</div>
       <div id="gaia-status" class="gaia-status hint"></div>
+      <div id="live-status" class="gaia-status live-status hint"></div>
       <div class="legend" aria-hidden="true">
         <span><i style="background:#9bb0ff"></i>O–B</span>
         <span><i style="background:#cad7ff"></i>A</span>
@@ -187,6 +189,7 @@
   <script src="js/draugr_lm.js"></script>
   <script src="js/poltergeist.js"></script>
   <script src="js/arsiv.js"></script>
+  <script src="js/canli.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

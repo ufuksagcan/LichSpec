@@ -133,6 +133,29 @@ Rastgele gökyüzünde ölçüm (25 Aralık 2026, 48 alan: 36'sı 20′, 12'si 6
 
 Yani "galaksi" sonucuna güvenilir, ama "bir şey bulunmadı" orada bir şey yok demek değildir.
 
+## Gezerken tarama
+
+Üst çubuktaki "Phobetor" düğmesi açıkken (`web/js/canli.js`) harita durduğunda ve görüş alanı 48′ ya da daha darken ekrandaki yerler kendiliğinden taranır. Düğme her açılışta kapalı başlar; ilk kullanımda inecek veri söylenip onay istenir. WebGPU olmayan tarayıcıda açılmaz.
+
+- **Bölgeler:** gökyüzü 20′'lık sabit bölgelere bölünür, ekranın ortasından başlayarak en çok 4 bölge taranır. Harita oynarsa kalan bölgeler indirilmez. Sonuçlar (görüntüler değil) tarayıcıda saklanır, aynı bölge yeniden inmez.
+- **Görüntü:** aynı DSS2 plakları, IRSA'nın FITS'i yerine CDS hips2fits'ten üç gri JPEG olarak: bölge başına yaklaşık 0,3 MB (FITS'le 9 MB). Plağının bir parçası eksik olan bölge atlanır.
+- **İki model:** geniş alan modeli galaksi, küme ve bulutsuyu, fotoğraf modeli (`phobetor_euclid.onnx`) noktasal ışıkları arar. İkincisi yıldızla küçük galaksiyi ayıramaz, bu yüzden bulduklarına "ışık kaynağı" denir.
+
+Ölçüm (25 Aralık 2026, aynı 36 rastgele 20′ alan ve aynı JPEG ayarları; modeller Python'da çalıştırıldı):
+
+| | Sonuç |
+|---|---|
+| "Galaksi" tespitleri | 20; hepsi 2MASS XSC ya da SDSS ile doğrulandı |
+| Bulutsu ve küme tespitleri | 11; hiçbiri doğrulanamadı, 5'inin yerinde galaksi var. Kataloğumuzda karşılığı olmayanlar haritada kesikli halka ve "?" ile çizilir |
+| Kartı olmayan 2MASS galaksilerini bulma, düzlemden uzakta | K 12–13: 8/18, K > 13: 8/111 |
+| Bilinen 14 cisim (bulutsu, küme, bir galaksi) | 10'u bulundu (M57, M13, M15 gibi; M11 açık küme olduğu hâlde küresel küme sanıldı); M27, M1, NGC 7023 ve NGC 891 kaçtı |
+| Gaia yıldızlarını bulma (8 alan) | G < 18: %97–98, G 18–19: %82, G 19–20: %38 |
+| Işık kaynaklarının gerçekliği (3 SDSS alanı, eşik 0,2) | %99'dan fazlası gerçek; %37–43'ü yıldız değil galaksi |
+
+Parlak bir bulutsunun hemen çevresinde ışık kaynakları işaretlenmez: M57'nin 1,5′ yakınındaki yıldızların neredeyse hiçbiri bulunmadı, çünkü modelin arka plan ve gürültü ölçüsü orada bulutsunun ışığıyla yükseliyor. Aynı bölgenin geri kalanında 1.584 tespitin %99'u bir Gaia yıldızına denk geliyor (M13'te 1.117 tespitin %98'i).
+
+JPEG 8 bit olduğu için sönük galaksiler FITS taramasındakinden daha çok kaçar; karttaki tarama düğmesi FITS kullanmayı sürdürür.
+
 ## Kataloğu yeniden üretmek
 
 ```bash
