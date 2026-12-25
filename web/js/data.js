@@ -170,7 +170,8 @@
     return hipsP;
   }
 
-  async function vizier(params, timeoutMs = 30000) {
+  /** emptyIsError: boş cevap da hata sayılır ve sıradaki yansı denenir. */
+  async function vizier(params, timeoutMs = 30000, emptyIsError = false) {
     const qs = new URLSearchParams(params).toString();
     const order = await mirrors();
     let lastErr;
@@ -182,8 +183,10 @@
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const txt = await r.text();
         clearTimeout(t);
+        const rows = parseTsv(txt);
+        if (emptyIsError && !rows.length) throw new Error(L("boş cevap", "empty answer"));
         if (order[0] !== base) { order.splice(order.indexOf(base), 1); order.unshift(base); }
-        return parseTsv(txt);
+        return rows;
       } catch (e) {
         clearTimeout(t);
         lastErr = e.name === "AbortError" ? new Error(L("zaman aşımı", "timed out")) : e;
@@ -255,10 +258,12 @@
       const j = await getJson(`api/gaia/field?ra=${(+ra).toFixed(5)}&dec=${(+dec).toFixed(5)}&r=${(+rDeg).toFixed(4)}&n=${n}`);
       return { sources: j.sources, complete: j.complete !== false && j.sources.length < n };
     }
+    // Yoğun yansı bazen hata yerine satırsız tablo döndürüyor. Gökyüzünün en boş yerinde bile derece kareye
+    // binden çok Gaia yıldızı düşer: 0,1°'den geniş bir alanda "hiç yıldız yok" doğru cevap olamaz.
     const rows = await vizier({
       "-source": T_MAIN, "-c": coo(ra, dec), "-c.rd": (+rDeg).toFixed(4),
       "-out": FIELD_COLS, "-out.max": String(n), "-sort": "Gmag",
-    }, 50000);
+    }, 50000, rDeg > 0.1);
     const sources = rows.map(fromVizier).filter((g) => g.ra != null && g.dec != null && g.source_id);
     return { sources, complete: sources.length < n };
   }
