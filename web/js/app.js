@@ -835,6 +835,7 @@
     gaia4Box($("#gaia4-box"), s);
     draugrChat($("#draugr-chat"), s, d);
     body.dataset.gaia = s._origin === "gaia" ? String(s.gaia) : "";
+    if (s._origin === "gaia") addScanButton(body, s.ra, s.dec, D.title(s));
     if (pending) body.insertAdjacentHTML("afterbegin", `<p class="note" id="gaia-detail-status">${L("Gaia DR3'ten bu yıldızın tüm ölçümleri getiriliyor…", "Fetching all of this star's measurements from Gaia DR3…")}</p>`);
     if (!keepScroll) revealCard(goto);
   }
@@ -1363,10 +1364,38 @@
 
   // -------------------------------------------------------------- arşiv görüntüsünde tarama
   let archiveRun = 0;
+  const archiveTitle = (o) => o.title || LichDeep.title(o);
+
+  /**
+   * Bilgi kartı olmayan yer için tarama düğmesi: seçilen noktanın çevresinde, haritada o an görünen alan
+   * (8′–60′ sınırında) taranır. Nokta kartına ve Gaia noktasından açılan yıldız kartına eklenir (sönük bir
+   * galaksinin çekirdeği de haritada Gaia noktası olarak görünür).
+   */
+  function addScanButton(body, ra, dec, title) {
+    if (!window.LichArchive) return;
+    const box = document.createElement("div");
+    box.className = "deep-actions";
+    box.hidden = true;
+    box.innerHTML = `<button id="btn-archive" class="btn" type="button"></button>
+      <p class="note">${L("Phobetor burada galaksi, küme ve bulutsu arar. Haritadaki resmi değil, aynı yerin DSS2 arşiv görüntüsünü tarar.",
+    "Phobetor looks for galaxies, clusters and nebulae here. It scans the DSS2 archive image of this place, not the picture on the map.")}</p>`;
+    const btn = box.firstElementChild;
+    const target = () => ({ ra, dec, title, fov: Math.min(...aladin.getFov()) * 60 });
+    const label = () => {
+      const f = D.fmt(LichArchive.fieldFov(target()), 0);
+      btn.textContent = L(`Çevresini Phobetor'la tara (${f}′)`, `Scan around it with Phobetor (${f}′)`);
+    };
+    label();
+    btn.onpointerenter = btn.onfocus = label;      // kart açıkken yakınlaşılmış olabilir
+    btn.onclick = () => { label(); openArchive(target()); };
+    body.append(box);
+    LichArchive.available().then((ok) => { box.hidden = !ok; });
+  }
+
   async function openArchive(o) {
     const dlg = $("#archive-dialog"), status = $("#archive-status"), result = $("#archive-result");
     const run = ++archiveRun;
-    $("#archive-title").textContent = L(`${LichDeep.title(o)}: arşiv görüntüsünde tarama`, `${LichDeep.title(o)}: archive image scan`);
+    $("#archive-title").textContent = L(`${archiveTitle(o)}: arşiv görüntüsünde tarama`, `${archiveTitle(o)}: archive image scan`);
     result.hidden = true;
     status.hidden = false;
     status.textContent = L("Hazırlanıyor…", "Preparing…");
@@ -1400,7 +1429,7 @@
     ].join("");
     const img = $("#archive-img");
     img.src = j.image;
-    img.alt = L(`${LichDeep.title(o)} çevresinin DSS2 görüntüsü`, `DSS2 image around ${LichDeep.title(o)}`);
+    img.alt = L(`${archiveTitle(o)} çevresinin DSS2 görüntüsü`, `DSS2 image around ${archiveTitle(o)}`);
     const svg = $("#archive-marks");
     svg.setAttribute("viewBox", `0 0 ${n} ${n}`);
     const catMarks = j.cat.map((c) => {
@@ -1425,7 +1454,12 @@
         cat = d.sameClass
           ? L(`Katalogda: <a href="#" data-deep="${esc(mo.id)}">${esc(LichDeep.title(mo))}</a> (${esc(kind)}), türü de doğru`, `Catalogue: <a href="#" data-deep="${esc(mo.id)}">${esc(LichDeep.title(mo))}</a> (${esc(kind)}), type also right`)
           : L(`Katalogda: <a href="#" data-deep="${esc(mo.id)}">${esc(LichDeep.title(mo))}</a>, katalog türü ${esc(ccls ? LichArchive.CLASS_NAME[ccls] : kind)}`, `Catalogue: <a href="#" data-deep="${esc(mo.id)}">${esc(LichDeep.title(mo))}</a>, catalogue type ${esc(ccls ? LichArchive.CLASS_NAME[ccls] : kind)}`);
-      } else cat = L("Katalogda karşılığı yok: aday ya da yanlış tespit", "No catalogue counterpart: a candidate or a false detection");
+      } else {
+        // rastgele gökyüzünde ölçüldü (web/README.md): karşılıksız galaksilerin neredeyse hepsi gerçek, bulutsuların hiçbiri değil
+        const nebula = d.cls === "gezegenimsi_bulutsu" || d.cls === "bulutsu";
+        cat = `${nebula ? L("Sitede kartı yok, büyük olasılıkla yanlış tespit (çoğu parlak bir yıldızın halesi)", "No card on this site, most likely a false detection (usually the halo of a bright star)")
+          : L("Sitede kartı yok: aday ya da yanlış tespit", "No card on this site: a candidate or a false detection")} · <a href="#" data-goto-det="${i}">${L("haritada göster", "show on the map")}</a>`;
+      }
       return `<li data-i="${i}"><span><b style="color:${color(d.cls)}">${i + 1}.</b> ${esc(cname)}</span><span class="muted">${pct(d.score)}</span><small>${cat}${size}</small></li>`;
     });
     const missed = j.missed.slice(0, 25).map((c) => `<a href="#" data-deep="${esc(c.obj.id)}">${esc(LichDeep.title(c.obj))}</a>`);
@@ -1444,6 +1478,14 @@
     };
     svg.querySelectorAll(".arc circle").forEach((c) => c.onclick = () => { activate(c.dataset.i); const li = list.querySelector(`li[data-i="${c.dataset.i}"]`); if (li) li.scrollIntoView({ block: "nearest" }); });
     list.querySelectorAll("li[data-i]").forEach((li) => li.onclick = () => activate(li.dataset.i));
+    list.querySelectorAll("[data-goto-det]").forEach((a) => a.onclick = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const d = j.det[+a.dataset.gotoDet];
+      $("#archive-dialog").close();
+      aladin.gotoRaDec(d.ra, d.dec);
+      aladin.setFoV(Math.max(0.1, Math.min(1, (4 * (d.sizeArcmin || 0)) / 60)));
+      showPoint(d.ra, d.dec);
+    });
     $("#archive-dialog").querySelectorAll("[data-deep]").forEach((a) => a.onclick = (e) => {
       e.preventDefault(); e.stopPropagation();
       const h = LichDeep.byId(a.dataset.deep);
@@ -1463,6 +1505,7 @@
       <div class="muted">${hms(ra)} &nbsp; ${dms(dec)}</div>
       <p class="muted">${L(`Burada modellenmiş parlak yıldız yok. Gaia DR3'te ${D.fmt(r, 0)}″ yarıçap içinde aranıyor…`, `There is no modelled bright star here. Searching Gaia DR3 within ${D.fmt(r, 0)}″…`)}</p>
       <div id="gaia-live"></div>`;
+    addScanButton(body, ra, dec, `${hms(ra)} ${dms(dec)}`);
     revealCard(false);
     loadGaia(ra, dec, r, $("#gaia-live"), null);
   }

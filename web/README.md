@@ -117,6 +117,22 @@ Görüntü eğitim verisiyle (`phobetor/data/genis_alan_dataset.py`) aynı hazı
 
 Geniş alan modeli sitede yoksa düğme görünmez.
 
+**Kartı olmayan yerler.** Haritada boş bir noktaya (ya da bir Gaia noktasına) tıklayınca açılan kartta "Çevresini Phobetor'la tara" düğmesi vardır: o noktanın çevresinde haritada görünen alan (8′–60′ sınırında) taranır. Kataloğumuzda karşılığı olmayan tespitlerin yanında "haritada göster" bağlantısı çıkar. Taranan görüntü haritadaki renkli resim değil, aynı yerin DSS2 FITS görüntüsüdür; model yalnızca onunla eğitildi.
+
+IRSA bağlantıları ara sıra koparıyor (25 Aralık 2026'da 18 istekten 7'si). Kopan istek en çok 6 kez denenir; kırmızı bant şarttır, mavi ya da kızılötesi inmezse tarama eldeki bantlarla sürer ve sonuç notunda "indirilemedi" yazar.
+
+Rastgele gökyüzünde ölçüm (25 Aralık 2026, 48 alan: 36'sı 20′, 12'si 60′; sitenin kendi koduyla, WebAssembly; karşılaştırma 2MASS XSC ve SDSS DR17):
+
+| | Sonuç |
+|---|---|
+| "Galaksi" tespitleri | 153; 140'ı katalogla doğrulandı, kalan 13'ü gözle bakınca galaksiye benziyor (bağımsız doğrulanmadı) |
+| Bulutsu / gezegenimsi bulutsu tespitleri | 9; hiçbiri bulutsu değil (çoğu parlak yıldız halesi). Bu yüzden listede "büyük olasılıkla yanlış tespit" yazar |
+| Açık küme tespiti | 1; yerinde bir galaksi var |
+| Kartı olmayan 2MASS galaksilerini bulma, Samanyolu düzleminden uzakta | K < 12: 9/11, K 12–13: 47/64, K > 13: 64/413 |
+| Aynısı, düzlemde (galaktik enlem 12°'nin altında), K < 13 | 4/24 |
+
+Yani "galaksi" sonucuna güvenilir, ama "bir şey bulunmadı" orada bir şey yok demek değildir.
+
 ## Kataloğu yeniden üretmek
 
 ```bash

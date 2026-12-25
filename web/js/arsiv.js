@@ -1,10 +1,11 @@
 /*
- * LichArchive — bir derin gök cisminin çevresini DSS2 arşiv görüntüsünde Phobetor geniş alan modeliyle tarar.
+ * LichArchive — bir derin gök cisminin ya da haritada seçilen herhangi bir noktanın çevresini DSS2 arşiv
+ * görüntüsünde Phobetor geniş alan modeliyle tarar.
  *
  * Görüntü: DSS2 kırmızı, mavi ve yakın kızılötesi plak taramaları, IRSA Finder Chart servisinden doğrudan
  * tarayıcıya (FITS, CORS açık). Modelin eğitim verisi (phobetor/data/genis_alan_dataset.py) nasıl
  * hazırlandıysa aynısı yapılır:
- *   alan = clip(3,5 × büyük eksen, 8′, 60′); hedef ızgara kuzey yukarı TAN, ölçek max(1″, alan/768),
+ *   alan = clip(3,5 × büyük eksen, 8′, 60′) (kartı olmayan noktada: haritada görünen alan, aynı sınırlarla); hedef ızgara kuzey yukarı TAN, ölçek max(1″, alan/768),
  *   her bant bu ızgaraya iki doğrusal (bilinear) yeniden örneklenir, kapsanmayan piksel geçersiz;
  *   normalizasyon (phobetor/model/common.py normalize): her bant için geçerli piksellerin ortancası ve
  *   MAD'i ile z = (s − ortanca) / (1,4826·MAD), [−50, 1e6] aralığına kırpılır, girdi = asinh(z / 3).
@@ -46,9 +47,9 @@
 
   const fmt = (v, d = 1) => Number(v).toLocaleString(locale, { minimumFractionDigits: d, maximumFractionDigits: d });
 
-  /** Cismin çevresinde taranacak alan (yay dakikası), eğitimdeki gibi. */
+  /** Taranacak alan (yay dakikası): cisimde eğitimdeki gibi, haritadaki bir noktada (o.fov) istenen alan. */
   function fieldFov(o) {
-    return Math.max(8, Math.min(60, 3.5 * (o && o.a ? o.a : 0)));
+    return Math.max(8, Math.min(60, o && o.fov ? o.fov : 3.5 * (o && o.a ? o.a : 0)));
   }
 
   function targetGrid(ra, dec, fov) {
@@ -77,18 +78,35 @@
     return model;
   }
 
+  const TRIES = 6;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /**
+   * IRSA'dan bir dosya indir. Sunucu bağlantıların bir kısmını koparabiliyor (Aralık 2026'da üçte birini):
+   * kopan ya da 429/5xx dönen istek artan aralıkla yeniden denenir. Dönüş: ArrayBuffer; sunucu "yok" derse
+   * (diğer 4xx) null; denemeler biterse hata.
+   */
+  async function download(url, onRetry) {
+    for (let k = 1; ; k++) {
+      try {
+        const r = await fetch(url);
+        if (r.ok) return await r.arrayBuffer();      // gövde inerken kopma da yeniden denenir
+        if (r.status !== 429 && r.status < 500) return null;
+      } catch (e) { /* bağlantı koptu */ }
+      if (k >= TRIES) throw new Error(L("IRSA'ya (DSS görüntü arşivi) bağlanılamadı; sunucu bağlantıyı koparıyor. Birkaç dakika sonra yeniden dene.", "Could not reach IRSA (the DSS image archive); the server keeps dropping the connection. Try again in a few minutes."));
+      if (onRetry) onRetry(k + 1);
+      await wait(700 * k);
+    }
+  }
+
   /** Tek bir DSS bandını FITS olarak indir; bu bölgede bant yoksa null. */
-  async function fetchBand(ra, dec, sizeArcmin, band) {
+  async function fetchBand(ra, dec, sizeArcmin, band, onRetry) {
     const p = new URLSearchParams({
       locstr: `${ra.toFixed(6)} ${dec >= 0 ? "+" : ""}${dec.toFixed(6)}`, survey: "DSS", subsetsize: sizeArcmin.toFixed(2),
       mode: "getImage", file_type: "fits", dss_bands: band,
     });
-    let r;
-    try { r = await fetch(`${API}?${p}`); } catch (e) {
-      throw new Error(L("IRSA'ya (DSS görüntü arşivi) bağlanılamadı.", "Could not reach IRSA (the DSS image archive)."));
-    }
-    if (!r.ok) return null;
-    const buf = await r.arrayBuffer();
+    const buf = await download(`${API}?${p}`, onRetry);
+    if (!buf) return null;
     if (buf.byteLength < 2880 || new TextDecoder().decode(new Uint8Array(buf, 0, 6)) !== "SIMPLE") return null;
     const img = global.LichFits.findImage(buf);
     const wcs = dssWcs(img.h) || global.LichFits.makeWcs(img.h);
@@ -320,8 +338,13 @@
     const { n, scale, wcs } = targetGrid(o.ra, o.dec, fov);
     const size = Math.min(fov * 1.1, 60);
     const bands = m.meta.bands;
-    onStatus(L(`DSS2 arşiv görüntüsü indiriliyor (${bands.length} bant, ${fmt(size, 0)}′ alan)…`, `Downloading the DSS2 archive image (${bands.length} bands, ${fmt(size, 0)}′ field)…`));
-    const srcs = await Promise.all(bands.map((b) => fetchBand(o.ra, o.dec, size, SURVEY_BAND[b] || b)));
+    const say = L(`DSS2 arşiv görüntüsü indiriliyor (${bands.length} bant, ${fmt(size, 0)}′ alan)…`, `Downloading the DSS2 archive image (${bands.length} bands, ${fmt(size, 0)}′ field)…`);
+    onStatus(say);
+    const failed = new Set();
+    const srcs = await Promise.all(bands.map((b, c) => fetchBand(o.ra, o.dec, size, SURVEY_BAND[b] || b,
+      (k) => onStatus(say + " " + L(`Sunucu bağlantıyı kopardı, yeniden deneniyor (${k}/${TRIES}).`, `The server dropped the connection, trying again (${k}/${TRIES}).`)))
+      // kırmızı bant şart; mavi ya da kızılötesi inmezse model eldekilerle çalışır
+      .catch((e) => { if (!c) throw e; failed.add(c); return null; })));
     if (!srcs[0]) throw new Error(L("Bu bölge için DSS2 kırmızı görüntüsü alınamadı.", "No DSS2 red image is available for this region."));
     onStatus(L("Görüntü hizalanıyor ve modelin girdisine çevriliyor…", "Aligning the image and preparing the model input…"));
     await new Promise((r) => setTimeout(r, 0));
@@ -342,7 +365,8 @@
       world2pix: (ra, dec) => wcs.world2pix(ra, dec),
     }).filter((c) => c.obj.kind === "dso");
     const missed = compare(det, cat, scale);
-    const plates = srcs.map((s, c) => (s ? `${bands[c]}: ${s.header.PLATEID || "?"} (${String(s.header["DATE-OBS"] || "").slice(0, 10)})` : `${bands[c]}: ${L("yok", "none")}`));
+    for (const d of det) [d.ra, d.dec] = wcs.pix2world(d.x, d.y);
+    const plates = srcs.map((s, c) => (s ? `${bands[c]}: ${s.header.PLATEID || "?"} (${String(s.header["DATE-OBS"] || "").slice(0, 10)})` : `${bands[c]}: ${failed.has(c) ? L("indirilemedi", "download failed") : L("yok", "none")}`));
     return {
       image: preview(x, present, n), n, scale, fov, det, cat, missed, meta: m.meta, backend: m.backend, plates,
       ms: Math.round(performance.now() - t0),
