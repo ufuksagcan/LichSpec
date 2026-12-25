@@ -72,6 +72,9 @@ select {
 #aladin { position: absolute; inset: 0; }
 /* yer, ufuk, yönler ve takımyıldız adları: gökyüzünün üstünde, tıklamaları geçirir */
 .sky-overlay { position: absolute; left: 0; top: 0; z-index: 10; pointer-events: none; }
+/* seçili yıldızın 3B modeli: gökyüzünün üstünde, yerin ve yazıların altında; boyunu ve yerini star3d.js verir */
+.star3d { position: absolute; left: 0; top: 0; z-index: 9; pointer-events: none; transform-origin: 0 0; }
+.star3d[hidden] { display: none; }
 .place-chip {
   position: absolute; left: 12px; top: 12px; z-index: 20; display: flex; align-items: center; gap: 6px;
   background: #0b0d17cc; border: 1px solid var(--line); border-radius: 8px; padding: 3px 4px 3px 10px;
@@ -126,6 +129,9 @@ select {
 .star-head .aka { color: var(--text); opacity: .78; font-size: 13px; margin: 1px 0 2px; }
 .deep-icon { width: 46px; height: 46px; flex: none; }
 .horizon-note { margin: 6px 0 0; }
+.model-row { display: flex; align-items: center; gap: 12px; margin: 10px 0 2px; }
+.model-row .btn { flex: none; min-height: 40px; }
+.model-row .note { margin: 0; }
 .pick-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
 .pick-list li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
 .pick-list li:hover { background: var(--bg-3); }

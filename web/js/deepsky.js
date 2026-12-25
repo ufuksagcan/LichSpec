@@ -313,7 +313,8 @@
 
   /**
    * sky.js katmanı. v: { w, h, c (bakış merkezi birim vektörü), radius (merkezden köşeye açı, derece),
-   * fov (uzun kenar açısı), project(ra, dec), altaz(ra, dec), horizon, groundAlpha }
+   * fov (uzun kenar açısı), project(ra, dec), altaz(ra, dec), horizon, groundAlpha,
+   * cover(ra, dec): 3B model cismin yerini ne kadar aldı (0–1) }
    */
   function layer(ctx, v) {
     drawn = [];
@@ -336,6 +337,7 @@
       if (v.horizon && v.groundAlpha > 0.85 && v.altaz(o.ra, o.de).alt < -0.5) return;   // opak yerin altında
       const p = v.project(o.ra, o.de);
       if (!p || p[0] < -60 || p[1] < -60 || p[0] > v.w + 60 || p[1] > v.h + 60) return;
+      if (o === selected && v.cover && v.cover(o.ra, o.de) > 0.5) return;       // yakında pulsarın simgesi yerine modeli görünür
       const g = o._g;
       let r = MIN_R[g] || 6, ax = null;
       if (o.kind === "dso") {
