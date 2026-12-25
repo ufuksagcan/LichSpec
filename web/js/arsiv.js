@@ -375,5 +375,12 @@
     };
   }
 
-  global.LichArchive = { analyze, available, dssWcs, fieldFov, GROUP, CLASS_NAME, CAT_CLASS };
+  /** Hazır bantları (kırmızı, mavi, kızılötesi; n×n, satır 0 güneyde, yoksa null) tara: canli.js kullanır. */
+  async function scanBands(bands, n, scale, onStatus) {
+    const m = await loadModel(onStatus);
+    const { x, valid } = normalize(bands.map((b) => b || new Float32Array(n * n).fill(NaN)), n, m.meta.stretch || 3);
+    return decode(m, await infer(m, x, n), n, valid, scale);
+  }
+
+  global.LichArchive = { analyze, scanBands, targetGrid, available, dssWcs, fieldFov, GROUP, CLASS_NAME, CAT_CLASS };
 })(window);

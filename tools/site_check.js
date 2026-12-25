@@ -462,7 +462,7 @@ async function dumpShot(page, name, { full = false } = {}) {
     await ph.waitForTimeout(300);
     const rows = await ph.evaluate(() => [...document.querySelectorAll("#layers .toggle")].map((l) => Math.round(l.getBoundingClientRect().height)));
     log("Katmanlar menu rows:", rows.join(", "));
-    if (rows.length !== 5 || rows.some((h) => h < 40)) failures.push("phone: the Katmanlar menu did not open with five touch-sized rows");
+    if (rows.length !== 6 || rows.some((h) => h < 40)) failures.push("phone: the Katmanlar menu did not open with six touch-sized rows");
     await ph.tap("#toggle-lines");
     if (await ph.evaluate(() => document.querySelector("#toggle-lines").checked)) failures.push("phone: the constellation switch in the menu did not respond");
     await ph.tap("#toggle-lines");

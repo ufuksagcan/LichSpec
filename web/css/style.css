@@ -98,6 +98,9 @@ select {
 .gaia-status.ok { color: #8be9ef; border-color: #19c9d455; }
 .gaia-status.busy { color: var(--warn); }
 .gaia-status.err { color: #ff8f8f; }
+.live-status { top: 76px; }
+.live-status:has(button) { pointer-events: auto; max-width: min(420px, calc(100% - 24px)); padding: 10px 12px; white-space: normal; }
+.live-status .solve-actions { gap: 8px; margin-top: 8px; }
 .legend {
   position: absolute; left: 50%; transform: translateX(-50%); bottom: 12px; z-index: 20; display: flex; gap: 10px;
   background: #0b0d17cc; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--muted);
@@ -285,6 +288,7 @@ dialog.upload::backdrop { background: #05060cb3; }
   .sky-status, .gaia-status { left: 12px; transform: none; text-align: left; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
   .sky-status { top: 46px; }
   .gaia-status { top: 78px; }
+  .live-status { top: 110px; }
 }
 
 /* Telefon (dik ya da yatay) ve dar pencere: gökyüzünün üstünde yalnızca yer ve saat kalır, dokunma payları büyür. */
@@ -295,6 +299,8 @@ dialog.upload::backdrop { background: #05060cb3; }
   .place-chip button { padding: 4px 10px; }
   .sky-status, .legend, .gaia-status.hint { display: none; }
   .gaia-status { top: auto; bottom: 8px; left: 8px; max-width: calc(100% - 16px); white-space: nowrap; }
+  .live-status, .live-status.hint { display: block; bottom: 40px; }
+  .live-status:empty { display: none; }
   #panel-body { padding: 14px 16px 24px; }
   .credits { padding: 12px 16px 16px; }
   .quick button { padding: 7px 14px; }

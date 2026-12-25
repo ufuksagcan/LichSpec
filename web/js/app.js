@@ -392,7 +392,9 @@
         if (e.ra == null || e.dec == null) return;
         const at = aladin.world2pix(e.ra, e.dec);
         if (at && onModel(at[0], at[1])) return;
-        if (!pickDeep(e.ra, e.dec)) showPoint(e.ra, e.dec);
+        if (pickDeep(e.ra, e.dec)) return;
+        const det = at && LichLive.on && LichLive.hit(at[0], at[1]);
+        if (det) showDetection(det); else showPoint(e.ra, e.dec);
       }, 0);
     });
 
@@ -412,14 +414,15 @@
     });
     sky.addLayer((ctx, v) => LichDeep.layer(ctx, { ...v, cover: star3d ? star3d.cover : null }));                 // galaksiler, bulutsular, kümeler, kara delikler, pulsarlar
     moveAladinLogo();
+    initLive();
     if (window.LichStar3D) star3d = LichStar3D.create($(".sky-wrap"), {
       project: (ra, dec) => aladin.world2pix(ra, dec), fov: longFov,
       onChange: () => { sky.redraw(); try { aladin.view.requestRedraw(); } catch (_) { /* bir sonraki karede çizilir */ } },
     });
     stopFlightOnTouch();
 
-    aladin.on("positionChanged", () => { refreshStars(); updateModern(); scheduleGaia(); });
-    aladin.on("zoomChanged", () => { updateImagery(); scheduleGaia(); });
+    aladin.on("positionChanged", () => { refreshStars(); updateModern(); scheduleGaia(); LichLive.poke(); });
+    aladin.on("zoomChanged", () => { updateImagery(); scheduleGaia(); LichLive.poke(); });
     updateImagery();
     updatePlace();
     setInterval(updatePlace, 30000);
@@ -1474,6 +1477,62 @@
     }
     body.querySelectorAll("[data-deep]").forEach((a) => a.onclick = (e) => { e.preventDefault(); const h = LichDeep.byId(a.dataset.deep); if (h) showDeep(h); });
     revealCard(goto);
+  }
+
+  // -------------------------------------------------------------- gezerken tarama (canli.js)
+  const LIVE_OK = "lichspec-canli-onay";
+  function initLive() {
+    const box = $("#live-status"), tgl = $("#toggle-live");
+    const show = (t, cls) => { box.className = `gaia-status live-status ${cls}`; box.textContent = t; };
+    LichLive.init({
+      view() {
+        const el = $("#aladin"), w = el.clientWidth, h = el.clientHeight, points = [aladin.getRaDec()];
+        for (let j = 0; j <= 6; j++) for (let i = 0; i <= 6; i++) { const p = aladin.pix2world((w * i) / 6, (h * j) / 6); if (p) points.push(p); }
+        return { fov: longFov(), points: points.map((p) => [p[0], p[1]]) };
+      },
+      onStatus: show,
+      onChange: () => sky.redraw(),
+    });
+    sky.addLayer((ctx, v) => LichLive.layer(ctx, { ...v, disc: star3d ? star3d.disc : null }));
+    const allowed = () => { try { return localStorage.getItem(LIVE_OK) === "1"; } catch (_) { return false; } };
+    tgl.onchange = () => {
+      if (!tgl.checked) { LichLive.setOn(false); return; }
+      if (!navigator.gpu && !window.LICH_FORCE_WASM) {
+        tgl.checked = false;
+        show(L("Bu tarayıcıda WebGPU yok, gezerken tarama çok yavaş olur. Bir noktaya tıklayıp karttaki tarama düğmesini kullan.", "This browser has no WebGPU, so scanning as you explore would be very slow. Click a point and use the scan button on its card."), "err");
+        return;
+      }
+      if (allowed()) { LichLive.setOn(true); return; }
+      box.className = "gaia-status live-status";
+      box.innerHTML = `${L("Phobetor yakınlaştığın yerleri kendiliğinden tarar. İlk seferde modeller için 26 MB, sonra her yeni bölge için yaklaşık 0,3 MB iner. Taranan bölgeler tarayıcında saklanır.",
+        "Phobetor scans the places you zoom into by itself. The models take 26 MB the first time, then each new region takes about 0.3 MB. Scanned regions are kept in your browser.")}
+        <div class="solve-actions"><button class="btn primary" type="button" data-live="1">${L("Başlat", "Start")}</button><button class="btn" type="button" data-live="0">${L("Vazgeç", "Cancel")}</button></div>`;
+      box.querySelectorAll("[data-live]").forEach((b) => b.onclick = () => {
+        show("", "hint");
+        if (b.dataset.live !== "1") { tgl.checked = false; return; }
+        try { localStorage.setItem(LIVE_OK, "1"); } catch (_) { /* gizli pencere: her seferinde sorulur */ }
+        LichLive.setOn(true);
+      });
+    };
+  }
+
+  /** Gezerken bulunan galaksi, küme ya da bulutsunun kartı. */
+  function showDetection(d) {
+    select(null);
+    if (LichDeep.selected) { LichDeep.select(null); sky.redraw(); }
+    const body = $("#panel-body"), name = LichArchive.CLASS_NAME[d.cls] || d.cls;
+    const unsure = LichLive.doubtful(d);
+    body.innerHTML = `
+      <h2 style="margin:0 0 4px">${esc(cap(name))}${unsure ? "?" : ""} <span class="tag phob">Phobetor</span></h2>
+      <div class="muted">${hms(d.ra)} &nbsp; ${dms(d.dec)}</div>
+      <dl class="facts"><dt>${L("Modelin güveni", "Model confidence")}</dt><dd>${L(`%${Math.round(d.s * 100)}`, `${Math.round(d.s * 100)}%`)}</dd>
+        ${d.a ? `<dt>${L("Tahmini boyut", "Estimated size")}</dt><dd>${D.fmt(d.a, 1)}′</dd>` : ""}</dl>
+      <p class="note">${unsure ? L("Büyük olasılıkla yanlış tespit: kataloğumuzda burada bulutsu ya da küme yok ve denemede böyle tespitlerin hiçbiri doğrulanamadı.", "Most likely a false detection: our catalogue has no nebula or cluster here, and in our test no detection like this could be confirmed.")
+    : L("Bu bir model tahminidir, katalog ölçümü değildir.", "This is a model estimate, not a catalogue measurement.")}</p>
+      <div id="gaia-live"></div>`;
+    addScanButton(body, d.ra, d.dec, `${hms(d.ra)} ${dms(d.dec)}`);
+    revealCard(false);
+    loadGaia(d.ra, d.dec, 10, $("#gaia-live"), null);
   }
 
   // -------------------------------------------------------------- arşiv görüntüsünde tarama
