@@ -40,6 +40,7 @@
   let magLimit = 6;        // görüş alanına göre çizilen en sönük yıldız
   let nameLimit = 2.6;     // adı yazılan en sönük yıldız
   let selected = null;     // kartı açık yıldız: gökyüzünde halkayla gösterilir
+  let star3d = null;       // seçili yıldızın yakından görünen 3B modeli (star3d.js)
 
   // -------------------------------------------------------------- katalog
   /** JSON indir; yavaş bağlantıda inen miktarı onProgress(KB) ile bildir. */
@@ -126,7 +127,24 @@
 
   function starRadius(v) {
     // parlak yıldız = büyük nokta
-    return Math.max(1.4, Math.min(9, 5.2 - 0.62 * v));
+    return Math.max(1.4, Math.min(9, 5.2 - 0.62 * v)) * dotScale;
+  }
+  /**
+   * Yakınlaşınca altındaki fotoğraf büyür; nokta aynı kalsaydı küçülüyor görünürdü. 6°'nin altında noktalar da
+   * büyür (en çok 3 kat). Basamaklı: her ara boy için ayrı ışıltı resmi saklanmasın.
+   */
+  let dotScale = 1, dotGrow = 1;   // dotGrow: sınırlanmamış büyüme
+  function updateDotScale(fov) {
+    dotGrow = Math.pow(1.08, Math.round((0.35 * Math.log(6 / fov)) / Math.log(1.08)));
+    dotScale = Math.max(1, Math.min(3, dotGrow));
+  }
+  /**
+   * Gaia yıldızı ne kadar sönükse o kadar yakında büyümeye başlar (8 kadir 6°'de, 14 kadir 1°'de, 18 kadir 0,3°'de):
+   * M67 gibi kalabalık bir alanda binlerce sönük nokta büyüyüp fotoğrafı kapatmasın.
+   */
+  function gaiaRadius(m) {
+    const late = Math.pow(10, (-0.35 * Math.log10(6) * Math.max(0, m - 8)) / 6);
+    return Math.max(1.1, Math.min(5, 4.6 - 0.22 * (m - 8))) * Math.max(1, Math.min(3, dotGrow * late));
   }
 
   /**
@@ -141,6 +159,7 @@
   /** Geniş bakışta yalnızca gözle görülebilecek kadar parlak yıldızlar; yakınlaştıkça hepsi
    * (kataloğun sönük yıldızları adı olanlar: Proxima Centauri, Barnard Yıldızı…). */
   function updateMagLimit(fov) {
+    updateDotScale(fov);
     fov *= crowding();
     magLimit = fov > 100 ? 5.0 : fov > 60 ? 5.6 : fov > 25 ? 6.3 : fov > 8 ? 9 : 99;
     nameLimit = fov > 130 ? 1.6 : 2.6;   // yalnız telefonun geniş bakışında: en parlakların adı
@@ -166,15 +185,17 @@
    * doldurmaktan ucuz). Çekirdeği küçük olduğu için altındaki fotoğraf görünmeye devam eder.
    */
   const glows = new Map();
+  let glowPixels = 0;
   function drawGlow(ctx, x, y, r, col) {
-    const q = Math.max(4, Math.round(r * 4));                        // çeyrek piksellik basamaklar
+    const q = r < 10 ? Math.max(4, Math.round(r * 4)) : Math.round(r) * 4;   // çeyrek piksellik basamaklar, büyükte tam piksel
     const key = q + col;
     let g = glows.get(key);
     if (!g) {
-      if (glows.size > 1500) glows.clear();
+      if (glows.size > 1500 || glowPixels > 1.2e7) { glows.clear(); glowPixels = 0; }
       const R0 = q / 4, half = Math.ceil(R0 * 2.7) + 1, k = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
       let c = document.createElement("canvas");
       c.width = c.height = Math.ceil(2 * half * k);
+      glowPixels += c.width * c.height;
       const x2 = c.getContext("2d");
       x2.scale(k, k);
       const disc = (rad, stops) => {
@@ -210,6 +231,10 @@
     if (mag > magLimit && s !== selected) return;
     if (stale(source)) return;
     const r = starRadius(mag);
+    // yakında noktanın yerini 3B model alır: nokta, halka ve ad solar (ad kartta yazıyor)
+    const cover = s === selected && star3d ? star3d.cover(s.ra, s.dec) : 0;
+    if (cover > 0.99) return;
+    ctx.globalAlpha = 1 - cover;
     if (s === selected) {
       ctx.beginPath();
       ctx.arc(source.x, source.y, r + 7, 0, 2 * Math.PI);
@@ -224,6 +249,7 @@
       ctx.fillStyle = "rgba(232,234,246,0.85)";
       ctx.fillText(s.name, source.x + r + 4, source.y + 4);
     }
+    ctx.globalAlpha = 1;
   }
 
   // -------------------------------------------------------------- gökyüzü
@@ -346,7 +372,9 @@
     aladin.addOverlay(footprintLayer);
 
     let clickedObject = false;
+    const onModel = (x, y) => star3d && star3d.hit(x, y);   // seçili yıldızın 3B modeli: tıklama arkasındaki yıldıza gitmez
     aladin.on("objectClicked", (obj) => {
+      if (obj && onModel(obj.x, obj.y)) { clickedObject = true; return; }
       if (obj && !onScreen(obj)) return;   // ekrandan çıkmış bir yıldızın eski yeri: tıklama derin göğe ya da noktaya gider
       if (obj && obj.data && obj.data.star) { clickedObject = true; showStar(obj.data.star, { goto: false }); }
       else if (obj && obj.data && obj.data.gaia) { clickedObject = true; openGaiaStar(obj.data.gaia); }
@@ -362,17 +390,36 @@
       setTimeout(() => {
         if (clickedObject) { clickedObject = false; return; }
         if (e.ra == null || e.dec == null) return;
+        const at = aladin.world2pix(e.ra, e.dec);
+        if (at && onModel(at[0], at[1])) return;
         if (pickDeep(e.ra, e.dec)) return;
-        const p = LichLive.on && aladin.world2pix(e.ra, e.dec), det = p && LichLive.hit(p[0], p[1]);
+        const det = at && LichLive.on && LichLive.hit(at[0], at[1]);
         if (det) showDetection(det); else showPoint(e.ra, e.dec);
       }, 0);
     });
 
     // Ufuk, yer, yönler, takımyıldızlar
-    sky = LichSky.create(aladin, $("#aladin"), CONS, D.CON_NAME, { onChange: updateStatus, groundAlpha: savedGround() });
-    sky.addLayer(LichDeep.layer);                 // galaksiler, bulutsular, kümeler, kara delikler, pulsarlar
+    sky = LichSky.create(aladin, $("#aladin"), CONS, D.CON_NAME, { onChange: (v) => { updateStatus(v); if (star3d) star3d.wake(); }, groundAlpha: savedGround() });
+    sky.addLayer((ctx) => {                       // takımyıldız çizgileri 3B modelin diskinin arkasında kalsın
+      const d = star3d && star3d.disc;
+      if (!d) return;
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.globalAlpha = d.a;
+      ctx.fillStyle = "#000";
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.restore();
+    });
+    sky.addLayer((ctx, v) => LichDeep.layer(ctx, { ...v, cover: star3d ? star3d.cover : null }));                 // galaksiler, bulutsular, kümeler, kara delikler, pulsarlar
     moveAladinLogo();
     initLive();
+    if (window.LichStar3D) star3d = LichStar3D.create($(".sky-wrap"), {
+      project: (ra, dec) => aladin.world2pix(ra, dec), fov: longFov,
+      onChange: () => { sky.redraw(); try { aladin.view.requestRedraw(); } catch (_) { /* bir sonraki karede çizilir */ } },
+    });
+    stopFlightOnTouch();
 
     aladin.on("positionChanged", () => { refreshStars(); updateModern(); scheduleGaia(); LichLive.poke(); });
     aladin.on("zoomChanged", () => { updateImagery(); scheduleGaia(); LichLive.poke(); });
@@ -531,7 +578,7 @@
     if (stale(source)) return;
     const g = source.data.gaia;
     const m = g.phot_g_mean_mag ?? 18;
-    const r = Math.max(1.1, Math.min(5, 4.6 - 0.22 * (m - 8)));
+    const r = gaiaRadius(m);
     drawGlow(ctx, source.x, source.y, r, g._c || (g._c = g.bp_rp != null ? D.bvColor(0.85 * g.bp_rp - 0.05) : "#cfe3ff"));
   }
 
@@ -544,7 +591,7 @@
       source._c = isFinite(c) ? D.bvColor(0.85 * c - 0.05) : "#cfe3ff";
     }
     const m = isFinite(source._g) ? source._g : 18;
-    const r = Math.max(1.1, Math.min(5, 4.6 - 0.22 * (m - 8)));
+    const r = gaiaRadius(m);
     drawGlow(ctx, source.x, source.y, r, source._c);
   }
 
@@ -645,9 +692,68 @@
 
   function gotoStar(s, fov = 6) {
     const note = belowHorizon(s.ra, s.dec);
-    aladin.gotoRaDec(s.ra, s.dec);
-    if (aladin.getFov()[0] > fov) aladin.setFoV(fov);
+    flyTo(s.ra, s.dec, Math.min(fov, aladin.getFov()[0]));
     return note;
+  }
+
+  /**
+   * Bir yerden ötekine kayarak geçiş: bakış büyük çember boyunca döner, uzak bir hedefe giderken görüş alanı
+   * önce açılır, sonra hedefte daralır. Kullanıcı gökyüzüne dokunursa ya da başka bir şey bakışı değiştirirse
+   * geçiş olduğu yerde biter. Hareketi azaltma ayarı açıksa doğrudan gidilir.
+   */
+  let flight = 0;
+  function flyTo(ra, dec, fov) {
+    cancelAnimationFrame(flight);
+    const [ra0, dec0] = aladin.getRaDec(), f0 = aladin.getFov()[0];
+    const dist = angSep(ra0, dec0, ra, dec), zoom = Math.abs(Math.log(fov / f0));
+    const land = () => { aladin.gotoRaDec(ra, dec); if (Math.abs(aladin.getFov()[0] - fov) > 1e-6) aladin.setFoV(fov); };
+    if (dist > 179 || (dist < 1e-5 && zoom < 1e-3) || matchMedia("(prefers-reduced-motion: reduce)").matches) { land(); return; }
+    const R = Math.PI / 180, Z = dist * R;
+    const vec = (a, d) => [Math.cos(d * R) * Math.cos(a * R), Math.cos(d * R) * Math.sin(a * R), Math.sin(d * R)];
+    const A0 = vec(ra0, dec0), A1 = vec(ra, dec);
+    const peak = Math.min(boxFov(MAX_FOV), Math.max(f0, fov, 0.7 * dist));
+    const rise = Math.max(0, Math.log(peak) - (Math.log(f0) + Math.log(fov)) / 2);
+    const ms = Math.min(1900, 500 + 250 * Math.min(4, zoom) + 700 * Math.min(1, dist / 60));
+    let t = 0, last = 0;
+    const wide = Math.min(1, rise), ease = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * t * (t * (6 * t - 15) + 10); };
+    let at = [ra0, dec0, f0];
+    const step = () => {
+      const c = aladin.getRaDec(), f = aladin.getFov()[0];
+      if (angSep(c[0], c[1], at[0], at[1]) > Math.max(1e-4, 0.01 * f) || Math.abs(f / at[2] - 1) > 0.02) return;
+      // Kart çizilirken ya da yavaş telefonda bir kare uzun sürerse geçiş atlamasın: bir karede en çok 100 ms ilerler
+      const now = performance.now();
+      t += (last ? Math.min(100, now - last) : 16) / ms;
+      last = now;
+      if (t >= 1) { land(); return; }
+      // uzak hedefte önce geri çekil, geniş bakışta dön, sonra yaklaş: dar bakışta gökyüzü hızla akıp gitmesin
+      const e = ease((t - 0.15 * wide) / (1 - 0.35 * wide));
+      const w0 = Z < 1e-6 ? 1 - e : Math.sin((1 - e) * Z) / Math.sin(Z), w1 = Z < 1e-6 ? e : Math.sin(e * Z) / Math.sin(Z);
+      const [x, y, z] = A0.map((v, i) => w0 * v + w1 * A1[i]);
+      aladin.setFoV(Math.min(peak, Math.exp((1 - e) * Math.log(f0) + e * Math.log(fov) + rise * ease(t / 0.45) * (1 - ease((t - 0.55) / 0.45)))));
+      aladin.gotoRaDec((Math.atan2(y, x) / R + 360) % 360, Math.atan2(z, Math.hypot(x, y)) / R);
+      at = [...aladin.getRaDec(), aladin.getFov()[0]];
+      flight = requestAnimationFrame(step);
+    };
+    flight = requestAnimationFrame(step);
+  }
+  function stopFlightOnTouch() {
+    for (const ev of ["pointerdown", "wheel", "touchstart"]) $("#aladin").addEventListener(ev, () => cancelAnimationFrame(flight), { capture: true, passive: true });
+  }
+
+  // -------------------------------------------------------------- 3B model
+  const NEAR_FOV = 0.4;   // "Yakından bak": modelin tam göründüğü görüş alanı (derece)
+  /** Kartın başındaki "Yakından bak" düğmesi ve modelin neye göre çizildiği. */
+  function modelRow(look) {
+    if (!star3d || !star3d.supported || !look) return "";
+    const note = look.kind === "pulsar"
+      ? L("3B model temsilidir: ışınların hızı dönme döneminden, gücü manyetik alandan gelir, boyutu ölçekli değildir.", "The 3D model is illustrative: the beams take their speed from the spin period and their strength from the magnetic field; the size is not to scale.")
+        + (look.slowed ? L(" Dönüş, izlenebilsin diye yavaşlatıldı.", " The spin is slowed down so you can follow it.") : "")
+      : L("3B model temsilidir: rengi ve yüzeyi bu karttaki verilerden hesaplanır, boyutu ölçekli değildir.", "The 3D model is illustrative: its colour and surface are calculated from the data on this card; the size is not to scale.");
+    return `<div class="model-row"><button class="btn" id="btn-near" type="button">${L("Yakından bak", "Look closer")}</button><span class="note">${note}</span></div>`;
+  }
+  function bindModelRow(ra, dec) {
+    const b = $("#btn-near");
+    if (b) b.onclick = () => { flyTo(ra, dec, Math.min(aladin.getFov()[0], boxFov(NEAR_FOV))); revealCard(true); };
   }
 
   /**
@@ -779,6 +885,9 @@
     const abund = [["[Fe/M]", s.fem], ["[α/Fe]", s.alpha], ["[Mg/Fe]", s.mg], ["[Ca/Fe]", s.ca], ["[Si/Fe]", s.si], ["[Ti/Fe]", s.ti]].filter(([, v]) => v != null);
     const abundHtml = abund.length ? `<dl class="facts" style="margin-top:10px">${abund.map(([k, v]) => `<dt>${k}</dt><dd>${D.fmt(v, 2)}<span class="src">Gaia RVS</span></dd>`).join("")}</dl>` : "";
 
+    const look = window.LichStar3D ? LichStar3D.fromStar(s, d, D.teffFromBV) : null;
+    if (star3d) star3d.set({ id: s.gaia || (s.hip ? `HIP ${s.hip}` : D.title(s)), ra: s.ra, dec: s.dec, look, visible: () => $("#toggle-stars").checked });
+
     const glow = d.color;
     body.innerHTML = `
       <div class="star-head">
@@ -790,6 +899,7 @@
         </div>
       </div>
       ${hid}
+      ${modelRow(look)}
       <div class="chips">
         ${d.info ? `<span class="chip">${esc(d.info.name)}${d.cls_est ? L(" (tahmini)", " (estimated)") : ""}</span>` : ""}
         ${d.lum ? `<span class="chip">${esc(d.lum.name)}</span>` : ""}
@@ -833,6 +943,7 @@
         <div id="gaia-live"><button class="btn" id="btn-gaia" type="button">${L("Gaia DR3'ten güncel veriyi getir", "Fetch the latest data from Gaia DR3")}</button></div>
       </div>`}
     `;
+    bindModelRow(s.ra, s.dec);
     if ($("#btn-gaia")) $("#btn-gaia").onclick = () => loadGaia(s.ra, s.dec, 30, $("#gaia-live"), s);
     poltergeistBox($("#pg-box"), s);
     gaia4Box($("#gaia4-box"), s);
@@ -1302,11 +1413,10 @@
 
   function gotoDeep(o) {
     const note = belowHorizon(o.ra, o.dec);
-    aladin.gotoRaDec(o.ra, o.dec);
     // galaksi ya da bulutsu ekranın ~üçte birini kaplasın; noktasal cisimlerde 3°
     const want = o.kind === "dso" ? (o.a ? Math.max(0.25, Math.min(90, (o.a / 60) * 3)) : 1.5) : 3;
     const now = longFov();
-    if (now > want * 1.05 || now < want / 4) aladin.setFoV(boxFov(want));
+    flyTo(o.ra, o.dec, now > want * 1.05 || now < want / 4 ? boxFov(want) : aladin.getFov()[0]);
     return note;
   }
 
@@ -1315,6 +1425,8 @@
     LichDeep.select(o);
     if (sky) sky.redraw();
     const hid = goto ? gotoDeep(o) : "";
+    const look = window.LichStar3D && ["psr", "mag", "ns"].includes(o.k) ? LichStar3D.fromPulsar(o) : null;
+    if (star3d && look) star3d.set({ id: o.id, ra: o.ra, dec: o.dec, look, visible: () => LichDeep.on });
     const c = LichDeep.card(o);
     const facts = [];
     const fact = (k, v, src) => facts.push(`<dt>${k}</dt><dd>${v}${src ? `<span class="src">${esc(src)}</span>` : ""}</dd>`);
@@ -1333,6 +1445,7 @@
         </div>
       </div>
       ${hid}
+      ${modelRow(look)}
       <div class="chips">
         ${c.chips.map((x) => `<span class="chip${x === L("aday", "candidate") ? " est" : ""}">${esc(x)}</span>`).join("")}
         ${o.con && D.CON_NAME[o.con] ? `<span class="chip">${esc(D.CON_NAME[o.con])}</span>` : ""}
@@ -1355,6 +1468,7 @@
       </div>
       ${o.kind === "dso" && window.LichArchive ? `<div class="deep-actions" hidden><button id="btn-archive" class="btn" type="button" title="${esc(L("DSS2 plak taramasını IRSA'dan indirir ve Phobetor geniş alan modelini tarayıcında çalıştırır", "Downloads the DSS2 plate scan from IRSA and runs the Phobetor wide-field model in your browser"))}">${L(`Çevresini arşiv görüntüsünde tara (${D.fmt(LichArchive.fieldFov(o), 0)}′)`, `Scan its field in the archive image (${D.fmt(LichArchive.fieldFov(o), 0)}′)`)}</button></div>` : ""}`;
     LichDeep.drawIcon($(".deep-icon", body), o);
+    bindModelRow(o.ra, o.dec);
     draugrDeepChat($("#draugr-chat", body), o, c);
     const ab = $("#btn-archive", body);
     if (ab) {
@@ -1379,7 +1493,7 @@
       onStatus: show,
       onChange: () => sky.redraw(),
     });
-    sky.addLayer(LichLive.layer);
+    sky.addLayer((ctx, v) => LichLive.layer(ctx, { ...v, disc: star3d ? star3d.disc : null }));
     const allowed = () => { try { return localStorage.getItem(LIVE_OK) === "1"; } catch (_) { return false; } };
     tgl.onchange = () => {
       if (!tgl.checked) { LichLive.setOn(false); return; }
@@ -1553,7 +1667,7 @@
   }
 
   function showPoint(ra, dec) {
-    if (LichDeep.selected) { LichDeep.select(null); if (sky) sky.redraw(); }
+    if (LichDeep.selected) { LichDeep.select(null); if (star3d) star3d.set(null); if (sky) sky.redraw(); }
     const fov = aladin.getFov()[0];
     const near = nearestStar(ra, dec, Math.max(0.05, fov / 60)); // ekranın ~1/60'ı tolerans
     if (near) { showStar(near.star, { goto: false }); return; }
@@ -1687,6 +1801,7 @@
   /** Kartı açık yıldızı işaretle (gökyüzünde halka) ve yeniden çizdir. */
   function select(s) {
     selected = s;
+    if (!s && star3d) star3d.set(null);
     if (s && LichDeep.selected) { LichDeep.select(null); if (sky) sky.redraw(); }
     refreshStars();
     try { aladin.view.requestRedraw(); } catch (_) { /* bir sonraki karede çizilir */ }
@@ -1700,8 +1815,7 @@
     // görüş alanı: ad noktasından en uzak parlak yıldızına göre
     const far = members.filter((s) => s.v < 4.5).reduce((m, s) => Math.max(m, angSep(c.ra, c.dec, s.ra, s.dec)), 0);
     const hid = belowHorizon(c.ra, c.dec);
-    aladin.gotoRaDec(c.ra, c.dec);
-    aladin.setFoV(Math.max(25, Math.min(100, 2.6 * far || 45)));
+    flyTo(c.ra, c.dec, Math.max(25, Math.min(100, 2.6 * far || 45)));
     const h = sky ? sky.altaz(c.ra, c.dec) : null;
     const top = members.slice(0, 8);
     const body = $("#panel-body");
@@ -2446,7 +2560,7 @@
     booted = true;
     updateStatusNow();
     catalogReady.then(() => clearInterval(tick));
-    $("#toggle-stars").onchange = (e) => (e.target.checked ? starCat.show() : starCat.hide());
+    $("#toggle-stars").onchange = (e) => { if (e.target.checked) starCat.show(); else starCat.hide(); if (star3d) star3d.wake(); };
     $("#toggle-lines").onchange = (e) => sky.setLines(e.target.checked);
     $("#toggle-deep").onchange = (e) => { LichDeep.setOn(e.target.checked); sky.redraw(); };
     catalogReady.then(() => LichDeep.load()).then((n) => {
@@ -2470,6 +2584,7 @@
       aladin, get STARS() { return STARS; }, showStar, renderSolve, sky, data: LichData,
       search: (q) => searchIndex(LichSearch.build(searchItems()), q, 10).map((r) => (r.item.kind === "con" ? r.item.abbr : r.item.kind === "deep" ? LichDeep.title(r.item.obj) : D.title(r.item.star))),
       deep: LichDeep, showDeep,
+      get star3d() { return star3d; }, get dotScale() { return dotScale; },
       get gaiaMode() { return gaiaMode; },
       get imagery() { return { wide: wideFailed ? "DSS2 (Mellinger unreachable)" : "Mellinger", detail: detailOn, modern: modernOn }; },
       get lastSolve() { return lastSolve; },

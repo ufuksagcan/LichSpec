@@ -7,7 +7,7 @@
  * Loads the site, drags the view up through the zenith, checks the flat (gnomonic) view, the straight
  * horizon and the see-through ground with its opacity slider, tries the
  * search (typos, Turkish names, constellations, galaxies, nebulae, pulsars, black holes), opens the Andromeda
- * Galaxy card from its symbol on the sky, zooms into M67, waits for Gaia DR3 stars, clicks
+ * Galaxy card from its symbol on the sky, looks closely at four stars (the 3D model), zooms into M67, waits for Gaia DR3 stars, clicks
  * one, checks the generated star card, uploads a FITS image and checks the plate solution, then looks at the
  * site on a phone (one-row top bar, layer switches in the Katmanlar menu, a quick button bringing the page
  * back to the sky with the card right under it, and the landscape layout) and in English (a browser whose language
@@ -242,6 +242,77 @@ async function dumpShot(page, name, { full = false } = {}) {
   log("zoomed into Orion (9°):", JSON.stringify(await page.evaluate(() => window.lichspec.imagery)));
   if (flags["dump-shots"]) await dumpShot(page, "orion9");
 
+  log("\n== 3D star model: dots grow when zooming in, the selected star turns into a model drawn from its card");
+  {
+    const show = async (who) => {
+      await page.evaluate((who) => {
+        const L = window.lichspec, s = L.STARS.find((x) => x.name === who);
+        if (s) L.showStar(s); else L.showDeep(L.deep.byId(who));
+      }, who);
+      await page.waitForTimeout(3500);                 // the view glides there
+      const far = await page.evaluate(() => ({ c: lichspec.aladin.getRaDec(), fov: lichspec.sky.longFov(), dot: lichspec.dotScale, disc: lichspec.star3d.disc }));
+      await page.click("#btn-near");
+      const ok = await page.waitForFunction(() => { const i = lichspec.star3d.info; return i.state === "none" || (i.disc && i.disc.a > 0.98); }, null, { timeout: 40000 }).then(() => true, () => false);
+      const near = await page.evaluate(() => ({ ...lichspec.star3d.info, fov: lichspec.sky.longFov(), dot: lichspec.dotScale, note: document.querySelector(".model-row")?.innerText || "" }));
+      return { far, near, ok };
+    };
+    for (const who of ["Betelgeuse", "Rigel", "Proxima Centauri", "PSR J0534+2200"]) {
+      const m = await show(who);
+      const { look, disc } = m.near;
+      log(`  ${who}: far fov ${m.far.fov.toFixed(2)}° dot ×${m.far.dot.toFixed(2)}, near fov ${m.near.fov.toFixed(2)}° dot ×${m.near.dot.toFixed(2)} | ${JSON.stringify(m.near)}`);
+      if (!m.ok || m.near.state !== "ready" || !disc) { failures.push(`3D model: ${who} is not shown (${m.near.state})`); continue; }
+      if (m.far.disc && m.far.fov > 2.1) failures.push(`3D model: ${who} is already a model at ${m.far.fov.toFixed(1)}°`);
+      if (!(m.near.dot > 1.5 && m.near.dot <= 3.05)) failures.push(`3D model: dots are drawn ×${m.near.dot} at ${m.near.fov}°`);
+      if (!/temsilidir/.test(m.near.note)) failures.push(`3D model: the ${who} card does not say the model is illustrative`);
+      const wrong = { Betelgeuse: !(look.t < 4200 && look.cells < 20), Rigel: !(look.t > 9500 && look.spots === 0), "Proxima Centauri": !(look.t < 3300 && look.spots > 0.3 && look.cells > 28), "PSR J0534+2200": look.kind !== "pulsar" }[who];
+      if (wrong) failures.push(`3D model: ${who} does not look like its data: ${JSON.stringify(look)}`);
+      // the model really paints its disc, at the star's place on the sky
+      const lit = await page.evaluate(() => {
+        const cv = document.querySelector("canvas.star3d"), t = document.createElement("canvas");
+        t.width = t.height = 50;
+        return new Promise((res) => requestAnimationFrame(function f() {
+          const n = lichspec.star3d.info.frames;
+          requestAnimationFrame(function g() {
+            if (lichspec.star3d.info.frames === n) return requestAnimationFrame(g);
+            const x = t.getContext("2d");
+            x.drawImage(cv, 0, 0, 50, 50);
+            res([...x.getImageData(25, 25, 1, 1).data]);
+          });
+        }));
+      });
+      if (!(lit[3] > 200 && lit[0] + lit[1] + lit[2] > 120)) failures.push(`3D model: ${who} is not painted (centre pixel ${lit})`);
+      await page.screenshot({ path: path.join(outDir, `model_${who.replace(/\W+/g, "_")}.png`) });
+      if (flags["dump-shots"]) await dumpShot(page, "model_" + who.replace(/\W+/g, "_"));
+    }
+    // a click on the model keeps its card; a new selection from the search glides, a touch stops the glide
+    const before = await page.evaluate(() => document.querySelector(".star-head h2").innerText);
+    const d = await page.evaluate(() => { const b = document.querySelector("#aladin").getBoundingClientRect(), i = lichspec.star3d.disc; return [b.left + i.x + i.r * 0.5, b.top + i.y]; });
+    await page.mouse.click(d[0], d[1]);
+    await page.waitForTimeout(800);
+    const afterClick = await page.evaluate(() => document.querySelector(".star-head h2")?.innerText);
+    if (afterClick !== before) failures.push(`3D model: a click on the model opened "${afterClick}"`);
+    const glide = await page.evaluate(async () => {
+      const L = window.lichspec, s = L.STARS.find((x) => x.name === "Vega"), at = () => L.aladin.getRaDec();
+      const sep = (a) => Math.hypot((a[0] - s.ra) * Math.cos(s.dec * Math.PI / 180), a[1] - s.dec);
+      const from = at(); L.showStar(s);
+      // every drawn frame until the view arrives: how many places it passed through, how far it pulled back
+      let steps = 0, widest = 0, prev = from;
+      for (const t0 = performance.now(); performance.now() - t0 < 30000 && sep(at()) > 1e-6;) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const p = at();
+        if (sep(p) > 0.01 && Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.01) steps++;
+        prev = p; widest = Math.max(widest, L.aladin.getFov()[0]);
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+      return { from, steps, widest, end: at(), fov: L.aladin.getFov()[0], want: [s.ra, s.dec], model: L.star3d.disc };
+    });
+    log("  glide to Vega:", JSON.stringify(glide));
+    const off = (a, b) => Math.hypot((a[0] - b[0]) * Math.cos(b[1] * Math.PI / 180), a[1] - b[1]);
+    if (off(glide.end, glide.want) > 0.01) failures.push("the glide did not end at Vega");
+    if (glide.steps < 4 || glide.widest < 20) failures.push("the view jumped to Vega instead of gliding");
+    await page.evaluate(() => { lichspec.aladin.gotoRaDec(83.82, -5.39); lichspec.aladin.setFoV(9); });
+  }
+
   log("\n== external services, fetched from inside the page (CORS)");
   for (const [name, u] of PROBES) {
     const r = await page.evaluate(async (u) => {
@@ -411,6 +482,18 @@ async function dumpShot(page, name, { full = false } = {}) {
       failures.push(`phone: the Sirius card did not open under the sky (page scroll ${after.scroll}, card title ${JSON.stringify(after.head)})`);
     }
     if (flags["dump-shots"]) await dumpShot(ph, "phone_sirius", { full: true });
+    // the 3D model on a phone: "Yakından bak" brings the page to the sky, the model fits in it
+    await ph.waitForTimeout(1500);
+    await ph.tap("#btn-near");
+    await ph.waitForFunction(() => { const i = lichspec.star3d.info; return i.disc && i.disc.a > 0.98; }, null, { timeout: 40000 }).catch(() => {});
+    const pm = await ph.evaluate(() => {
+      const c = document.querySelector("canvas.star3d").getBoundingClientRect(), s = document.querySelector(".sky-wrap").getBoundingClientRect();
+      return { ...lichspec.star3d.info, c: [c.left, c.top, c.width, c.height].map(Math.round), s: [s.left, s.top, s.width, s.height].map(Math.round), pageW: document.documentElement.scrollWidth };
+    });
+    log("3D model on the phone:", JSON.stringify(pm));
+    if (!pm.disc || pm.disc.a < 0.98) failures.push(`phone: the 3D model of Sirius is not shown (${pm.state})`);
+    else if (pm.c[0] < pm.s[0] - 1 || pm.c[2] > pm.s[2] || pm.c[3] > pm.s[3] || pm.pageW > m.W) failures.push(`phone: the 3D model does not fit in the sky (${pm.c} in ${pm.s})`);
+    if (flags["dump-shots"]) await dumpShot(ph, "phone_model", { full: true });
     // landscape: the sky beside the card, the page itself does not scroll
     await ph.setViewportSize({ width: 844, height: 390 });
     await ph.waitForTimeout(1500);

@@ -200,7 +200,8 @@
   function layer(ctx, v) {
     drawn = [];
     if (!on || v.fov > 2.5 * MAX_FOV) return;
-    const inside = (p, m) => p && p[0] > -m && p[1] > -m && p[0] < v.w + m && p[1] < v.h + m;
+    const o = v.disc && v.disc.a > 0.5 ? v.disc : null;           // 3B modelin üstüne işaret konmaz
+    const inside = (p, m) => p && p[0] > -m && p[1] > -m && p[0] < v.w + m && p[1] < v.h + m && !(o && Math.hypot(p[0] - o.x, p[1] - o.y) < o.r);
     ctx.save();
     ctx.setLineDash([]);
     ctx.lineWidth = 1;
