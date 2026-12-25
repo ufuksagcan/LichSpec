@@ -133,10 +133,18 @@
    * Yakınlaşınca altındaki fotoğraf büyür; nokta aynı kalsaydı küçülüyor görünürdü. 6°'nin altında noktalar da
    * büyür (en çok 3 kat). Basamaklı: her ara boy için ayrı ışıltı resmi saklanmasın.
    */
-  let dotScale = 1;
+  let dotScale = 1, dotGrow = 1;   // dotGrow: sınırlanmamış büyüme
   function updateDotScale(fov) {
-    const k = Math.max(1, Math.min(3, Math.pow(6 / fov, 0.35)));
-    dotScale = Math.pow(1.08, Math.round(Math.log(k) / Math.log(1.08)));
+    dotGrow = Math.pow(1.08, Math.round((0.35 * Math.log(6 / fov)) / Math.log(1.08)));
+    dotScale = Math.max(1, Math.min(3, dotGrow));
+  }
+  /**
+   * Gaia yıldızı ne kadar sönükse o kadar yakında büyümeye başlar (8 kadir 6°'de, 14 kadir 1°'de, 18 kadir 0,3°'de):
+   * M67 gibi kalabalık bir alanda binlerce sönük nokta büyüyüp fotoğrafı kapatmasın.
+   */
+  function gaiaRadius(m) {
+    const late = Math.pow(10, (-0.35 * Math.log10(6) * Math.max(0, m - 8)) / 6);
+    return Math.max(1.1, Math.min(5, 4.6 - 0.22 * (m - 8))) * Math.max(1, Math.min(3, dotGrow * late));
   }
 
   /**
@@ -567,7 +575,7 @@
     if (stale(source)) return;
     const g = source.data.gaia;
     const m = g.phot_g_mean_mag ?? 18;
-    const r = Math.max(1.1, Math.min(5, 4.6 - 0.22 * (m - 8))) * dotScale;
+    const r = gaiaRadius(m);
     drawGlow(ctx, source.x, source.y, r, g._c || (g._c = g.bp_rp != null ? D.bvColor(0.85 * g.bp_rp - 0.05) : "#cfe3ff"));
   }
 
@@ -580,7 +588,7 @@
       source._c = isFinite(c) ? D.bvColor(0.85 * c - 0.05) : "#cfe3ff";
     }
     const m = isFinite(source._g) ? source._g : 18;
-    const r = Math.max(1.1, Math.min(5, 4.6 - 0.22 * (m - 8))) * dotScale;
+    const r = gaiaRadius(m);
     drawGlow(ctx, source.x, source.y, r, source._c);
   }
 
