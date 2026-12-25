@@ -293,16 +293,23 @@ async function dumpShot(page, name, { full = false } = {}) {
     if (afterClick !== before) failures.push(`3D model: a click on the model opened "${afterClick}"`);
     const glide = await page.evaluate(async () => {
       const L = window.lichspec, s = L.STARS.find((x) => x.name === "Vega"), at = () => L.aladin.getRaDec();
+      const sep = (a) => Math.hypot((a[0] - s.ra) * Math.cos(s.dec * Math.PI / 180), a[1] - s.dec);
       const from = at(); L.showStar(s);
-      await new Promise((r) => setTimeout(r, 700));
-      const mid = at(), midFov = L.aladin.getFov()[0];
-      await new Promise((r) => setTimeout(r, 3500));
-      return { from, mid, midFov, end: at(), want: [s.ra, s.dec], model: L.star3d.disc };
+      // every drawn frame until the view arrives: how many places it passed through, how far it pulled back
+      let steps = 0, widest = 0, prev = from;
+      for (const t0 = performance.now(); performance.now() - t0 < 30000 && sep(at()) > 1e-6;) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const p = at();
+        if (sep(p) > 0.01 && Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.01) steps++;
+        prev = p; widest = Math.max(widest, L.aladin.getFov()[0]);
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+      return { from, steps, widest, end: at(), fov: L.aladin.getFov()[0], want: [s.ra, s.dec], model: L.star3d.disc };
     });
     log("  glide to Vega:", JSON.stringify(glide));
     const off = (a, b) => Math.hypot((a[0] - b[0]) * Math.cos(b[1] * Math.PI / 180), a[1] - b[1]);
     if (off(glide.end, glide.want) > 0.01) failures.push("the glide did not end at Vega");
-    if (off(glide.mid, glide.from) < 0.01 || off(glide.mid, glide.want) < 0.01) failures.push("the view jumped to Vega instead of gliding");
+    if (glide.steps < 4 || glide.widest < 20) failures.push("the view jumped to Vega instead of gliding");
     await page.evaluate(() => { lichspec.aladin.gotoRaDec(83.82, -5.39); lichspec.aladin.setFoV(9); });
   }
 

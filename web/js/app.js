@@ -711,13 +711,16 @@
     const peak = Math.min(boxFov(MAX_FOV), Math.max(f0, fov, 0.7 * dist));
     const rise = Math.max(0, Math.log(peak) - (Math.log(f0) + Math.log(fov)) / 2);
     const ms = Math.min(1900, 500 + 250 * Math.min(4, zoom) + 700 * Math.min(1, dist / 60));
-    const t0 = performance.now();
+    let t = 0, last = 0;
     const wide = Math.min(1, rise), ease = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * t * (t * (6 * t - 15) + 10); };
     let at = [ra0, dec0, f0];
     const step = () => {
       const c = aladin.getRaDec(), f = aladin.getFov()[0];
       if (angSep(c[0], c[1], at[0], at[1]) > Math.max(1e-4, 0.01 * f) || Math.abs(f / at[2] - 1) > 0.02) return;
-      const t = (performance.now() - t0) / ms;
+      // Kart çizilirken ya da yavaş telefonda bir kare uzun sürerse geçiş atlamasın: bir karede en çok 100 ms ilerler
+      const now = performance.now();
+      t += (last ? Math.min(100, now - last) : 16) / ms;
+      last = now;
       if (t >= 1) { land(); return; }
       // uzak hedefte önce geri çekil, geniş bakışta dön, sonra yaklaş: dar bakışta gökyüzü hızla akıp gitmesin
       const e = ease((t - 0.15 * wide) / (1 - 0.35 * wide));
