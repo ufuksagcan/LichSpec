@@ -251,7 +251,8 @@ async function dumpShot(page, name, { full = false } = {}) {
       }, who);
       await page.waitForTimeout(3500);                 // the view glides there
       const far = await page.evaluate(() => ({ c: lichspec.aladin.getRaDec(), fov: lichspec.sky.longFov(), dot: lichspec.dotScale, disc: lichspec.star3d.disc }));
-      await page.click("#btn-near");
+      // the user zooms in from there: only then does the dot turn into the model
+      await page.evaluate(() => lichspec.aladin.setFoV(lichspec.aladin.getFov()[0] * 0.4));
       const ok = await page.waitForFunction(() => { const i = lichspec.star3d.info; return i.state === "none" || (i.disc && i.disc.a > 0.98); }, null, { timeout: 40000 }).then(() => true, () => false);
       const near = await page.evaluate(() => ({ ...lichspec.star3d.info, fov: lichspec.sky.longFov(), dot: lichspec.dotScale, note: document.querySelector(".model-row")?.innerText || "" }));
       return { far, near, ok };
@@ -261,8 +262,8 @@ async function dumpShot(page, name, { full = false } = {}) {
       const { look, disc } = m.near;
       log(`  ${who}: far fov ${m.far.fov.toFixed(2)}° dot ×${m.far.dot.toFixed(2)}, near fov ${m.near.fov.toFixed(2)}° dot ×${m.near.dot.toFixed(2)} | ${JSON.stringify(m.near)}`);
       if (!m.ok || m.near.state !== "ready" || !disc) { failures.push(`3D model: ${who} is not shown (${m.near.state})`); continue; }
-      if (m.far.disc && m.far.fov > 2.1) failures.push(`3D model: ${who} is already a model at ${m.far.fov.toFixed(1)}°`);
-      if (!(m.near.dot > 1.5 && m.near.dot <= 3.05)) failures.push(`3D model: dots are drawn ×${m.near.dot} at ${m.near.fov}°`);
+      if (m.far.disc) failures.push(`3D model: ${who} turned into a model by itself at ${m.far.fov.toFixed(1)}°, without zooming in`);
+      if (!(m.near.dot > 1.2 && m.near.dot <= 3.05)) failures.push(`3D model: dots are drawn ×${m.near.dot} at ${m.near.fov}°`);
       if (!/temsilidir/.test(m.near.note)) failures.push(`3D model: the ${who} card does not say the model is illustrative`);
       const wrong = { Betelgeuse: !(look.t < 4200 && look.cells < 20), Rigel: !(look.t > 9500 && look.spots === 0), "Proxima Centauri": !(look.t < 3300 && look.spots > 0.3 && look.cells > 28), "PSR J0534+2200": look.kind !== "pulsar" }[who];
       if (wrong) failures.push(`3D model: ${who} does not look like its data: ${JSON.stringify(look)}`);
@@ -309,6 +310,7 @@ async function dumpShot(page, name, { full = false } = {}) {
     log("  glide to Vega:", JSON.stringify(glide));
     const off = (a, b) => Math.hypot((a[0] - b[0]) * Math.cos(b[1] * Math.PI / 180), a[1] - b[1]);
     if (off(glide.end, glide.want) > 0.01) failures.push("the glide did not end at Vega");
+    if (glide.model) failures.push("3D model: Vega turned into a model by itself after the glide");
     if (glide.steps < 4 || glide.widest < 20) failures.push("the view jumped to Vega instead of gliding");
     await page.evaluate(() => { lichspec.aladin.gotoRaDec(83.82, -5.39); lichspec.aladin.setFoV(9); });
   }
@@ -482,9 +484,10 @@ async function dumpShot(page, name, { full = false } = {}) {
       failures.push(`phone: the Sirius card did not open under the sky (page scroll ${after.scroll}, card title ${JSON.stringify(after.head)})`);
     }
     if (flags["dump-shots"]) await dumpShot(ph, "phone_sirius", { full: true });
-    // the 3D model on a phone: "Yakından bak" brings the page to the sky, the model fits in it
+    // the 3D model on a phone: it appears after zooming in and fits in the sky
     await ph.waitForTimeout(1500);
-    await ph.tap("#btn-near");
+    await ph.waitForFunction(() => Math.abs(lichspec.aladin.getRaDec()[1] + 16.716) < 0.05, null, { timeout: 30000 }).catch(() => {});
+    await ph.evaluate(() => lichspec.aladin.setFoV(lichspec.aladin.getFov()[0] * 0.35));
     await ph.waitForFunction(() => { const i = lichspec.star3d.info; return i.disc && i.disc.a > 0.98; }, null, { timeout: 40000 }).catch(() => {});
     const pm = await ph.evaluate(() => {
       const c = document.querySelector("canvas.star3d").getBoundingClientRect(), s = document.querySelector(".sky-wrap").getBoundingClientRect();
