@@ -322,7 +322,7 @@ async function dumpShot(page, name, { full = false } = {}) {
     const r = await page.evaluate(async (u) => {
       const t0 = performance.now();
       try {
-        const res = await fetch(u);
+        const res = await fetch(u, { signal: AbortSignal.timeout(45000) });   // a hanging service must not eat the job's time
         const t = await res.text();
         return { ok: res.ok, status: res.status, ms: performance.now() - t0, head: t.replace(/^#.*\n/gm, "").slice(0, 1500) };
       } catch (e) { return { ok: false, ms: performance.now() - t0, error: String(e) }; }
