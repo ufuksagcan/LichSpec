@@ -249,7 +249,9 @@ async function dumpShot(page, name, { full = false } = {}) {
         const L = window.lichspec, s = L.STARS.find((x) => x.name === who);
         if (s) L.showStar(s); else L.showDeep(L.deep.byId(who));
       }, who);
-      await page.waitForTimeout(3500);                 // the view glides there
+      // the view glides there; on a slow machine that takes many seconds, and zooming before it ends would cut it short
+      await page.waitForFunction(() => !lichspec.flying, null, { timeout: 60000 });
+      await page.waitForTimeout(1500);
       const far = await page.evaluate(() => ({ c: lichspec.aladin.getRaDec(), fov: lichspec.sky.longFov(), dot: lichspec.dotScale, disc: lichspec.star3d.disc }));
       // the user zooms in from there: only then does the dot turn into the model
       await page.evaluate(() => lichspec.aladin.setFoV(lichspec.aladin.getFov()[0] * 0.4));
@@ -287,8 +289,8 @@ async function dumpShot(page, name, { full = false } = {}) {
     }
     // a click on the model keeps its card; a new selection from the search glides, a touch stops the glide
     const before = await page.evaluate(() => document.querySelector(".star-head h2").innerText);
-    const d = await page.evaluate(() => { const b = document.querySelector("#aladin").getBoundingClientRect(), i = lichspec.star3d.disc; return [b.left + i.x + i.r * 0.5, b.top + i.y]; });
-    await page.mouse.click(d[0], d[1]);
+    const d = await page.evaluate(() => { const b = document.querySelector("#aladin").getBoundingClientRect(), i = lichspec.star3d.disc; return i && [b.left + i.x + i.r * 0.5, b.top + i.y]; });
+    if (d) await page.mouse.click(d[0], d[1]);
     await page.waitForTimeout(800);
     const afterClick = await page.evaluate(() => document.querySelector(".star-head h2")?.innerText);
     if (afterClick !== before) failures.push(`3D model: a click on the model opened "${afterClick}"`);
@@ -486,7 +488,7 @@ async function dumpShot(page, name, { full = false } = {}) {
     if (flags["dump-shots"]) await dumpShot(ph, "phone_sirius", { full: true });
     // the 3D model on a phone: it appears after zooming in and fits in the sky
     await ph.waitForTimeout(1500);
-    await ph.waitForFunction(() => Math.abs(lichspec.aladin.getRaDec()[1] + 16.716) < 0.05, null, { timeout: 30000 }).catch(() => {});
+    await ph.waitForFunction(() => !lichspec.flying && Math.abs(lichspec.aladin.getRaDec()[1] + 16.716) < 0.05, null, { timeout: 30000 }).catch(() => {});
     await ph.evaluate(() => lichspec.aladin.setFoV(lichspec.aladin.getFov()[0] * 0.35));
     await ph.waitForFunction(() => { const i = lichspec.star3d.info; return i.disc && i.disc.a > 0.98; }, null, { timeout: 40000 }).catch(() => {});
     const pm = await ph.evaluate(() => {

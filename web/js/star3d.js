@@ -422,10 +422,13 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float k=max(exp(-d*d*3.5)*(1.-d)
 
     function hide() { cv.hidden = true; if (disc) { disc = null; if (onChange) onChange(); } }
 
+    /** Seçimden beri görülen en geniş bakışı tutar; kayarak geçiş sürerken sıfırdır. */
+    function watch(t) { t.base = moving && moving() ? 0 : Math.max(t.base || 0, fov()); }
+
     /** Modelin belirme aralığı: seçimden beri görülen en geniş bakışa göre. Kayarak geçiş sürerken null. */
     function range() {
-      if (moving && moving()) { cur.base = 0; return null; }
-      cur.base = Math.max(cur.base || 0, fov());
+      watch(cur);
+      if (!cur.base) return null;
       return [Math.max(0.0045, Math.min(SHOW_FROM, cur.base * NEED_ZOOM)), Math.max(0.0025, Math.min(SHOW_FULL, cur.base * FULL_ZOOM))];
     }
 
@@ -484,6 +487,9 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float k=max(exp(-d*d*3.5)*(1.-d)
 
     function wake() {
       if (!cur && !next) return;
+      // model daha derlenirken yapılan yakınlaştırma da sayılsın
+      if (cur) watch(cur);
+      if (next && next !== cur) watch(next);
       if (state === "idle") build();
       if (state !== "ready" || raf) return;
       last = performance.now();

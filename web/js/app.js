@@ -708,7 +708,13 @@
     stopFlight();
     const [ra0, dec0] = aladin.getRaDec(), f0 = aladin.getFov()[0];
     const dist = angSep(ra0, dec0, ra, dec), zoom = Math.abs(Math.log(fov / f0));
-    const land = () => { flying = false; aladin.gotoRaDec(ra, dec); if (Math.abs(aladin.getFov()[0] - fov) > 1e-6) aladin.setFoV(fov); if (star3d) star3d.wake(); };
+    const land = () => {
+      flying = true;                                     // doğrudan gidilse de bu bir geçiştir: kullanıcının yakınlaştırması sayılmaz
+      aladin.gotoRaDec(ra, dec);
+      if (Math.abs(aladin.getFov()[0] - fov) > 1e-6) aladin.setFoV(fov);
+      if (star3d) star3d.wake();
+      stopFlight();
+    };
     if (dist > 179 || (dist < 1e-5 && zoom < 1e-3) || matchMedia("(prefers-reduced-motion: reduce)").matches) { land(); return; }
     const R = Math.PI / 180, Z = dist * R;
     const vec = (a, d) => [Math.cos(d * R) * Math.cos(a * R), Math.cos(d * R) * Math.sin(a * R), Math.sin(d * R)];
@@ -2524,7 +2530,7 @@
       aladin, get STARS() { return STARS; }, showStar, renderSolve, sky, data: LichData,
       search: (q) => searchIndex(LichSearch.build(searchItems()), q, 10).map((r) => (r.item.kind === "con" ? r.item.abbr : r.item.kind === "deep" ? LichDeep.title(r.item.obj) : D.title(r.item.star))),
       deep: LichDeep, showDeep,
-      get star3d() { return star3d; }, get dotScale() { return dotScale; },
+      get star3d() { return star3d; }, get flying() { return flying; }, get dotScale() { return dotScale; },
       get gaiaMode() { return gaiaMode; },
       get imagery() { return { wide: wideFailed ? "DSS2 (Mellinger unreachable)" : "Mellinger", detail: detailOn, modern: modernOn }; },
       get lastSolve() { return lastSolve; },
