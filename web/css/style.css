@@ -129,9 +129,7 @@ select {
 .star-head .aka { color: var(--text); opacity: .78; font-size: 13px; margin: 1px 0 2px; }
 .deep-icon { width: 46px; height: 46px; flex: none; }
 .horizon-note { margin: 6px 0 0; }
-.model-row { display: flex; align-items: center; gap: 12px; margin: 10px 0 2px; }
-.model-row .btn { flex: none; min-height: 40px; }
-.model-row .note { margin: 0; }
+.model-row { margin: 8px 0 2px; }
 .pick-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
 .pick-list li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
 .pick-list li:hover { background: var(--bg-3); }

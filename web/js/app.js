@@ -398,7 +398,8 @@
 
     // Ufuk, yer, yönler, takımyıldızlar
     sky = LichSky.create(aladin, $("#aladin"), CONS, D.CON_NAME, { onChange: (v) => { updateStatus(v); if (star3d) star3d.wake(); }, groundAlpha: savedGround() });
-    sky.addLayer((ctx) => {                       // takımyıldız çizgileri 3B modelin diskinin arkasında kalsın
+    sky.addLayer((ctx, v) => LichDeep.layer(ctx, { ...v, cover: star3d ? star3d.cover : null }));                 // galaksiler, bulutsular, kümeler, kara delikler, pulsarlar
+    sky.addLayer((ctx) => {                       // çizgiler ve komşu simgeler 3B modelin diskinin arkasında kalsın
       const d = star3d && star3d.disc;
       if (!d) return;
       ctx.save();
@@ -410,10 +411,9 @@
       ctx.fill();
       ctx.restore();
     });
-    sky.addLayer((ctx, v) => LichDeep.layer(ctx, { ...v, cover: star3d ? star3d.cover : null }));                 // galaksiler, bulutsular, kümeler, kara delikler, pulsarlar
     moveAladinLogo();
     if (window.LichStar3D) star3d = LichStar3D.create($(".sky-wrap"), {
-      project: (ra, dec) => aladin.world2pix(ra, dec), fov: longFov,
+      project: (ra, dec) => aladin.world2pix(ra, dec), fov: longFov, moving: () => flying,
       onChange: () => { sky.redraw(); try { aladin.view.requestRedraw(); } catch (_) { /* bir sonraki karede çizilir */ } },
     });
     stopFlightOnTouch();
@@ -698,12 +698,23 @@
    * önce açılır, sonra hedefte daralır. Kullanıcı gökyüzüne dokunursa ya da başka bir şey bakışı değiştirirse
    * geçiş olduğu yerde biter. Hareketi azaltma ayarı açıksa doğrudan gidilir.
    */
-  let flight = 0;
-  function flyTo(ra, dec, fov) {
+  let flight = 0, flying = false;
+  function stopFlight() {
     cancelAnimationFrame(flight);
+    flying = false;
+    if (star3d) star3d.wake();
+  }
+  function flyTo(ra, dec, fov) {
+    stopFlight();
     const [ra0, dec0] = aladin.getRaDec(), f0 = aladin.getFov()[0];
     const dist = angSep(ra0, dec0, ra, dec), zoom = Math.abs(Math.log(fov / f0));
-    const land = () => { aladin.gotoRaDec(ra, dec); if (Math.abs(aladin.getFov()[0] - fov) > 1e-6) aladin.setFoV(fov); };
+    const land = () => {
+      flying = true;                                     // doğrudan gidilse de bu bir geçiştir: kullanıcının yakınlaştırması sayılmaz
+      aladin.gotoRaDec(ra, dec);
+      if (Math.abs(aladin.getFov()[0] - fov) > 1e-6) aladin.setFoV(fov);
+      if (star3d) star3d.wake();
+      stopFlight();
+    };
     if (dist > 179 || (dist < 1e-5 && zoom < 1e-3) || matchMedia("(prefers-reduced-motion: reduce)").matches) { land(); return; }
     const R = Math.PI / 180, Z = dist * R;
     const vec = (a, d) => [Math.cos(d * R) * Math.cos(a * R), Math.cos(d * R) * Math.sin(a * R), Math.sin(d * R)];
@@ -716,7 +727,7 @@
     let at = [ra0, dec0, f0];
     const step = () => {
       const c = aladin.getRaDec(), f = aladin.getFov()[0];
-      if (angSep(c[0], c[1], at[0], at[1]) > Math.max(1e-4, 0.01 * f) || Math.abs(f / at[2] - 1) > 0.02) return;
+      if (angSep(c[0], c[1], at[0], at[1]) > Math.max(1e-4, 0.01 * f) || Math.abs(f / at[2] - 1) > 0.02) { stopFlight(); return; }
       // Kart çizilirken ya da yavaş telefonda bir kare uzun sürerse geçiş atlamasın: bir karede en çok 100 ms ilerler
       const now = performance.now();
       t += (last ? Math.min(100, now - last) : 16) / ms;
@@ -731,26 +742,22 @@
       at = [...aladin.getRaDec(), aladin.getFov()[0]];
       flight = requestAnimationFrame(step);
     };
+    flying = true;
     flight = requestAnimationFrame(step);
   }
   function stopFlightOnTouch() {
-    for (const ev of ["pointerdown", "wheel", "touchstart"]) $("#aladin").addEventListener(ev, () => cancelAnimationFrame(flight), { capture: true, passive: true });
+    for (const ev of ["pointerdown", "wheel", "touchstart"]) $("#aladin").addEventListener(ev, stopFlight, { capture: true, passive: true });
   }
 
   // -------------------------------------------------------------- 3B model
-  const NEAR_FOV = 0.4;   // "Yakından bak": modelin tam göründüğü görüş alanı (derece)
-  /** Kartın başındaki "Yakından bak" düğmesi ve modelin neye göre çizildiği. */
+  /** Kartın başında: modelin ne zaman göründüğü ve neye göre çizildiği. */
   function modelRow(look) {
     if (!star3d || !star3d.supported || !look) return "";
-    const note = look.kind === "pulsar"
-      ? L("3B model temsilidir: ışınların hızı dönme döneminden, gücü manyetik alandan gelir, boyutu ölçekli değildir.", "The 3D model is illustrative: the beams take their speed from the spin period and their strength from the magnetic field; the size is not to scale.")
+    const how = look.kind === "pulsar"
+      ? L("Haritayı yakınlaştırınca pulsarın 3B modeli görünür. Model temsilidir: ışınların hızı dönme döneminden, gücü manyetik alandan gelir, boyutu ölçekli değildir.", "Zoom in on the map to see the pulsar as a 3D model. It is illustrative: the beams take their speed from the spin period and their strength from the magnetic field; the size is not to scale.")
         + (look.slowed ? L(" Dönüş, izlenebilsin diye yavaşlatıldı.", " The spin is slowed down so you can follow it.") : "")
-      : L("3B model temsilidir: rengi ve yüzeyi bu karttaki verilerden hesaplanır, boyutu ölçekli değildir.", "The 3D model is illustrative: its colour and surface are calculated from the data on this card; the size is not to scale.");
-    return `<div class="model-row"><button class="btn" id="btn-near" type="button">${L("Yakından bak", "Look closer")}</button><span class="note">${note}</span></div>`;
-  }
-  function bindModelRow(ra, dec) {
-    const b = $("#btn-near");
-    if (b) b.onclick = () => { flyTo(ra, dec, Math.min(aladin.getFov()[0], boxFov(NEAR_FOV))); revealCard(true); };
+      : L("Haritayı yakınlaştırınca yıldızın 3B modeli görünür. Model temsilidir: rengi ve yüzeyi bu karttaki verilerden hesaplanır, boyutu ölçekli değildir.", "Zoom in on the map to see the star as a 3D model. It is illustrative: its colour and surface are calculated from the data on this card; the size is not to scale.");
+    return `<p class="note model-row">${how}</p>`;
   }
 
   /**
@@ -940,7 +947,6 @@
         <div id="gaia-live"><button class="btn" id="btn-gaia" type="button">${L("Gaia DR3'ten güncel veriyi getir", "Fetch the latest data from Gaia DR3")}</button></div>
       </div>`}
     `;
-    bindModelRow(s.ra, s.dec);
     if ($("#btn-gaia")) $("#btn-gaia").onclick = () => loadGaia(s.ra, s.dec, 30, $("#gaia-live"), s);
     poltergeistBox($("#pg-box"), s);
     gaia4Box($("#gaia4-box"), s);
@@ -1465,7 +1471,6 @@
       </div>
       ${o.kind === "dso" && window.LichArchive ? `<div class="deep-actions" hidden><button id="btn-archive" class="btn" type="button" title="${esc(L("DSS2 plak taramasını IRSA'dan indirir ve Phobetor geniş alan modelini tarayıcında çalıştırır", "Downloads the DSS2 plate scan from IRSA and runs the Phobetor wide-field model in your browser"))}">${L(`Çevresini arşiv görüntüsünde tara (${D.fmt(LichArchive.fieldFov(o), 0)}′)`, `Scan its field in the archive image (${D.fmt(LichArchive.fieldFov(o), 0)}′)`)}</button></div>` : ""}`;
     LichDeep.drawIcon($(".deep-icon", body), o);
-    bindModelRow(o.ra, o.dec);
     draugrDeepChat($("#draugr-chat", body), o, c);
     const ab = $("#btn-archive", body);
     if (ab) {
@@ -2525,7 +2530,7 @@
       aladin, get STARS() { return STARS; }, showStar, renderSolve, sky, data: LichData,
       search: (q) => searchIndex(LichSearch.build(searchItems()), q, 10).map((r) => (r.item.kind === "con" ? r.item.abbr : r.item.kind === "deep" ? LichDeep.title(r.item.obj) : D.title(r.item.star))),
       deep: LichDeep, showDeep,
-      get star3d() { return star3d; }, get dotScale() { return dotScale; },
+      get star3d() { return star3d; }, get flying() { return flying; }, get dotScale() { return dotScale; },
       get gaiaMode() { return gaiaMode; },
       get imagery() { return { wide: wideFailed ? "DSS2 (Mellinger unreachable)" : "Mellinger", detail: detailOn, modern: modernOn }; },
       get lastSolve() { return lastSolve; },

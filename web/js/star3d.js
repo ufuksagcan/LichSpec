@@ -1,7 +1,8 @@
 /*
  * LichSpec — seçili yıldızın 3B modeli.
  *
- * Yakınlaşınca seçili yıldızın noktası solar, yerini dönen bir küre alır. Kütüphane yok: WebGL2'de tek bir
+ * Bir yıldız seçilince haritada nokta olarak kalır; kullanıcı oradan yakınlaştırınca nokta solar, yerini dönen bir
+ * küre alır. Model kendiliğinden belirmez, boyu yakınlaştıkça değişmez. Kütüphane yok: WebGL2'de tek bir
  * dörtgen, küre her pikselde ışın-küre kesişimiyle bulunur. WebGL2 yoksa ya da shader derlenmezse nokta kalır.
  *
  * Görünüş rastgele değildir, kartın verisinden hesaplanır (fromStar, fromPulsar):
@@ -89,16 +90,16 @@
   /**
    * o: derin gök kataloğunun pulsar / magnetar / nötron yıldızı kaydı (P: dönem, saniye; bs: yüzey alanı, gauss).
    * Gerçek hızla dönen ışın saniyede onlarca kez parlardı: 10 saniyeden kısa dönemler, sırası korunarak
-   * yavaşlatılır (en hızlısı ~2 saniyede bir tur; parlama saniyede en çok bir kez).
+   * yavaşlatılır (en hızlısı ~3,5 saniyede bir tur): ışınların kutuplarla birlikte dönüşü gözle izlenebilsin.
    */
   function fromPulsar(o) {
     const P = num(o.P), B = num(o.bs);
     const real = P > 0 ? (2 * Math.PI) / P : null;
-    const spin = real == null ? 0.7 : P >= 10 ? real : 0.63 + 0.62 * Math.log10(10 / Math.max(P, 0.001));
+    const spin = real == null ? 0.7 : P >= 10 ? real : 0.63 + 0.3 * Math.log10(10 / Math.max(P, 0.001));
     const k = B > 0 ? clamp((Math.log10(B) - 8) / 7, 0, 1) : 0.5;                 // 10⁸ G milisaniye pulsarı, 10¹⁵ G magnetar
     return {
-      kind: "pulsar", t: 40000, logg: 14, logL: 0, gran: 0.15, cells: 32, flare: 0.08, gas: 0.2 + 0.85 * k, halo: 1,
-      spin, slowed: P > 0 && P < 10, R: 0.085, spots: 0, beam: 1, bpow: 0.45 + 0.85 * k, pitch: 0.72,
+      kind: "pulsar", t: 40000, logg: 14, logL: 0, gran: 0.15, cells: 32, flare: 0.08, gas: 0.12 + 0.5 * k, halo: 1,
+      spin, slowed: P > 0 && P < 10, R: 0.15, spots: 0, beam: 1, bpow: 0.45 + 0.85 * k, pitch: 0.72,
     };
   }
 
@@ -194,7 +195,7 @@ void main(){
   }
   // nötron yıldızı: pürüzsüz, manyetik kutuplarda akkor noktalar
   I=mix(I,.95+.2*big,beam*.75);
-  I+=beam*pow(abs(dot(sp,mo)),70.)*2.5;
+  I+=beam*(pow(abs(dot(sp,mo)),40.)*2.2+pow(abs(dot(sp,mo)),400.)*3.);
   I=max(I,0.);
   // kenar kararması: kenara doğru hem kararır hem kızarır
   float limb=1.-limbU*(1.-pow(mu,.7));
@@ -207,7 +208,7 @@ void main(){
  }
 
  // ---------- korona, alevler, hale ----------
- if(r>R-3.*px){
+ if(r>R-3.*px||beam>.001){
   float d=max(r/R-1.,0.);
   vec3 ds=seed+vec3(dir*3.,t*.08);
   float tw=n3(ds)*.35;
@@ -254,12 +255,15 @@ void main(){
    if(l2>1e-4){
     float sb=dot(q,mxy)/l2,as=abs(sb);
     float pd=abs(q.x*mxy.y-q.y*mxy.x)/sqrt(l2);
-    float occ=(sb*mv.z<0.&&r<R*1.05)?0.:1.;
-    float wb=R*.35+as*.13;
+    // ışın kutbun yüzeyinden başlar; arkaya bakan kutbun ışınını yıldız örter, öndekininki diskin üstünden geçer
+    float occ=sb*mv.z<0.?smoothstep(R*.98,R*1.03,r):1.;
+    float wb=R*.1+max(as-R*.9,0.)*.17;
     float stri=.7+.3*n3(vec3(as*10.-t*9.,pd*25.,sb>0.?1.:7.));
-    float bm=exp(-pd*pd/(wb*wb))*exp(-max(as-R,0.)*1.3)*smoothstep(R*.8,R*2.2,as)*stri;
+    float bm=exp(-pd*pd/(wb*wb))*exp(-max(as-R,0.)*1.5)*smoothstep(R*.9,R*1.06,as)*stri;
     float core=exp(-pd*pd/(wb*wb*.05));
-    c+=bw*(bm*.8+core*bm*1.8)*min(1./sqrt(l2),3.)*.55*occ*beam*bpow;
+    vec3 light=bw*(bm*1.1+core*bm*2.2)*min(1./sqrt(l2),3.)*.6*occ*beam*bpow;
+    c+=light;
+    col+=light*(1.-aa);
    }
    float spk=exp(-abs(q.y)*90.)*exp(-abs(q.x)*3.)+exp(-abs(q.x)*90.)*exp(-abs(q.y)*3.);
    c+=bw*beam*(.6*exp(-d*.9)+.15*exp(-r*5.));
@@ -291,7 +295,7 @@ void main(){
  vec3 v=transpose(rot)*vec3(c*pm.x-s*pm.y,s*pm.x+c*pm.y,pm.z);
  float hid=(v.z<0.&&length(v.xy)<R*1.03)?0.:1.;
  float w=1.-abs(2.*u-1.);
- float pulse=pow(.5+.5*sin(w*26.-time*5.+a.w*6.2832),10.);
+ float pulse=pow(.5+.5*sin(w*20.-time*4.+a.w*6.2832),10.);
  vb=amt*hid*(.13+.9*pulse)*(1.-.6*smoothstep(4.,12.,L))*(.35+.65*smoothstep(0.,.08,w));
  gl_Position=vec4(v.xy,0,1);
  gl_PointSize=psz*(.8+.6*pulse);
@@ -304,14 +308,16 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float k=max(exp(-d*d*3.5)*(1.-d)
 
   // ------------------------------------------------------------------ çizici
   const MORPH = ["t", "gran", "cells", "flare", "gas", "halo", "spin", "R", "spots", "beam", "bpow", "pitch"];
-  const SHOW_FROM = 2, SHOW_FULL = 0.5;      // görüş alanı (derece): model bu aralıkta belirir
+  // Görüş alanı (derece): model bu aralıkta belirir. Yıldız seçildiğinde bakış zaten yakınsa aralık o bakışın altına
+  // iner: seçmek tek başına modeli göstermez, kullanıcının oradan yakınlaştırması gerekir.
+  const SHOW_FROM = 10, SHOW_FULL = 3, NEED_ZOOM = 0.85, FULL_ZOOM = 0.5;
   const MAX_CSS = 600, MAX_DPR = 2, FRAME_MS = 30;
 
   /**
    * host: gökyüzü kutusu (.sky-wrap); project(ra, dec) → [x, y] piksel ya da null; fov() → uzun kenarın gördüğü
-   * derece; onChange(): modelin yeri ya da opaklığı değişti (harita yeniden çizilsin). set(hedef) hedefi değiştirir ({ id, ra, dec, look, visible() }), wake() görünüm değişince çağrılır.
+   * derece; moving(): bakış kendiliğinden kayıyor mu; onChange(): modelin yeri ya da opaklığı değişti (harita yeniden çizilsin). set(hedef) hedefi değiştirir ({ id, ra, dec, look, visible() }), wake() görünüm değişince çağrılır.
    */
-  function create(host, { project, fov, onChange }) {
+  function create(host, { project, fov, moving, onChange }) {
     const cv = document.createElement("canvas");
     cv.className = "star3d";
     cv.setAttribute("aria-hidden", "true");
@@ -367,7 +373,7 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float k=max(exp(-d*d*3.5)*(1.-d)
         return v;
       };
       const pts = [];
-      [1.8, 2.9, 4.6, 7.4].forEach((L, i) => {
+      [1.5, 2.1, 3, 4.3].forEach((L, i) => {
         for (let j = 0; j < 6; j++) for (let k = 0; k < 360; k++) pts.push(L, ((j + 0.5 * (i % 2)) / 6) * Math.PI * 2, k / 359, ((i * 6 + j) * 0.618034) % 1);
       });
       prog = {
@@ -416,13 +422,24 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float k=max(exp(-d*d*3.5)*(1.-d)
 
     function hide() { cv.hidden = true; if (disc) { disc = null; if (onChange) onChange(); } }
 
+    /** Seçimden beri görülen en geniş bakışı tutar; kayarak geçiş sürerken sıfırdır. */
+    function watch(t) { t.base = moving && moving() ? 0 : Math.max(t.base || 0, fov()); }
+
+    /** Modelin belirme aralığı: seçimden beri görülen en geniş bakışa göre. Kayarak geçiş sürerken null. */
+    function range() {
+      watch(cur);
+      if (!cur.base) return null;
+      return [Math.max(0.0045, Math.min(SHOW_FROM, cur.base * NEED_ZOOM)), Math.max(0.0025, Math.min(SHOW_FULL, cur.base * FULL_ZOOM))];
+    }
+
     /** Modelin o anki yeri ve opaklığı; görünmüyorsa null. */
     function place() {
-      const k = cur && (!cur.visible || cur.visible()) ? 1 - smooth(Math.log(SHOW_FULL), Math.log(SHOW_FROM), Math.log(fov())) : 0;
+      const show = cur && range();
+      const k = show && (!cur.visible || cur.visible()) ? 1 - smooth(Math.log(show[1]), Math.log(show[0]), Math.log(fov())) : 0;
       if (k <= 0) return null;
       const p = project(cur.ra, cur.dec), w = host.clientWidth, h = host.clientHeight;
       if (!p || !isFinite(p[0]) || !isFinite(p[1])) return null;
-      const size = Math.round(Math.min(MAX_CSS, 0.95 * Math.min(w, h)) * (0.55 + 0.45 * k));
+      const size = Math.round(Math.min(MAX_CSS, 0.95 * Math.min(w, h)));
       if (p[0] < -size / 2 || p[1] < -size / 2 || p[0] > w + size / 2 || p[1] > h + size / 2) return null;
       return { x: p[0], y: p[1], size, k };
     }
@@ -470,6 +487,9 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float k=max(exp(-d*d*3.5)*(1.-d)
 
     function wake() {
       if (!cur && !next) return;
+      // model daha derlenirken yapılan yakınlaştırma da sayılsın
+      if (cur) watch(cur);
+      if (next && next !== cur) watch(next);
       if (state === "idle") build();
       if (state !== "ready" || raf) return;
       last = performance.now();
@@ -481,6 +501,8 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float k=max(exp(-d*d*3.5)*(1.-d)
       /** t: { id, ra, dec, look, visible } ya da null. Aynı kimlik yeniden verilirse yalnız değerler yumuşakça geçer. */
       set(t) {
         const n = t && t.look ? { ...t, seed: seedOf(t.id) } : null;
+        const same = n && [cur, next].find((x) => x && x.id === n.id);
+        if (same) n.base = same.base;
         if (n && cur && n.id === cur.id) cur = n;         // ör. Gaia kartının ayrıntıları sonradan indi
         next = n;
         wake();
@@ -494,7 +516,7 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float k=max(exp(-d*d*3.5)*(1.-d)
       /** Bu tarayıcı modeli çizebilir mi. */
       get supported() { return state !== "none" && !!global.WebGL2RenderingContext; },
       /** Testler için. */
-      get info() { return { state, id: cur && cur.id, look: cur && cur.look, disc, frames, qual, pixels: cv.width }; },
+      get info() { return { state, base: cur && cur.base, id: cur && cur.id, look: cur && cur.look, disc, frames, qual, pixels: cv.width }; },
     };
   }
 
