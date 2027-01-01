@@ -61,6 +61,8 @@
     "lines": "Constellations",
     "stars": "Stars",
     "deep": "Deep sky",
+    "live": "Phobetor",
+    "live.title": "As you explore the map, Phobetor scans the places you zoom into by itself",
     "deep.title": "Galaxies, nebulae, star clusters, pulsars and black holes",
     "upload": "Upload photo",
     "place.title": "The sky is drawn as seen from this place at this time",
